@@ -68,6 +68,7 @@ public struct Engine: Sendable {
             targets[change.path] = (targets[change.path] ?? false) || change.recursive
         }
         var count = 0
+        var touched: [DirNode] = []
         var done = Set<ObjectIdentifier>()
         // 浅い順に処理し、親の読み直しで現れた子を後から扱えるようにする
         for (path, recursive) in targets.sorted(by: { $0.key.count < $1.key.count }) {
@@ -83,17 +84,40 @@ public struct Engine: Sendable {
             count += 1
             if recursive {
                 scanner.scan(node)
+                touched.append(node)
                 continue
             }
-            let known = Dictionary(node.children.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-            let found = scanner.read(node)
-            node.children = found.map { child in
-                if let old = known[child.name] { return old }
-                scanner.scan(child)
-                return child
+            reread(node, scanner: scanner)
+            touched.append(node)
+        }
+
+        // 読み直した場所のハードリンクが、読み直していないフォルダではまだ普通のファイルのままのことがある
+        var linked = Set<UInt64>()
+        for node in touched {
+            node.walk { linked.formUnion($0.links.map(\.inode)); return true }
+        }
+        if !linked.isEmpty {
+            var stale: [DirNode] = []
+            tree.walk { node in
+                if node.inodes.contains(where: linked.contains) { stale.append(node) }
+                return true
+            }
+            for node in stale where !scanner.isCancelled {
+                reread(node, scanner: scanner)
+                count += 1
             }
         }
         tree.aggregate()
         return count
+    }
+
+    /// フォルダ直下を読み直す。知っている子はそのまま使い、新しい子だけ走査する
+    private func reread(_ node: DirNode, scanner: DiskScanner) {
+        let known = Dictionary(node.children.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        node.children = scanner.read(node).map { child in
+            if let old = known[child.name] { return old }
+            scanner.scan(child)
+            return child
+        }
     }
 }

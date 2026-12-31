@@ -39,11 +39,13 @@ public enum Items {
                      modified: $0.modified, kind: .file)
             }
         } else {
-            files = node.bigFiles.map {
+            let big = node.bigFiles + node.countedLinks.filter { $0.size >= 50_000_000 }
+                .map { BigFile(name: $0.name, size: $0.size, modified: $0.modified) }
+            files = big.map {
                 Item(id: base + $0.name, path: base + $0.name, name: $0.name, size: $0.size,
                      modified: $0.modified, kind: .file)
             }
-            let rest = node.ownSize - node.bigFiles.reduce(0) { $0 + $1.size }
+            let rest = node.fileSize - big.reduce(0) { $0 + $1.size }
             if rest > 0 {
                 files.append(Item(id: base + "\u{0}rest", path: node.path, name: "その他のファイル",
                                   size: rest, modified: node.ownModified, kind: .rest))

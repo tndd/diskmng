@@ -45,15 +45,27 @@ public final class Store: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS dir_history(snapshot INTEGER, path TEXT, size INTEGER,
           PRIMARY KEY(snapshot, path)) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS removals(time REAL, path TEXT, size INTEGER);
+        CREATE TABLE IF NOT EXISTS links(root TEXT, dir INTEGER, name TEXT, inode INTEGER, size INTEGER,
+          modified INTEGER, recent INTEGER);
         """)
+        try migrate()
     }
 
     deinit { sqlite3_close(db) }
 
+    /// 版1: ハードリンクを分けて記録する。古い記録は差分更新に使えないので、次は全体を走査する
+    private func migrate() throws {
+        var version: Int32 = 0
+        try query("PRAGMA user_version") { version = sqlite3_column_int($0, 0) }
+        if version < 1 {
+            try exec("ALTER TABLE dirs ADD COLUMN inodes BLOB; UPDATE snapshots SET full_time=0; PRAGMA user_version=1")
+        }
+    }
+
     // MARK: - SQL の薄いラッパー
 
     private enum Value {
-        case int(Int64), real(Double), text(String)
+        case int(Int64), real(Double), text(String), blob(Data)
     }
 
     private func exec(_ sql: String) throws {
@@ -78,6 +90,8 @@ public final class Store: @unchecked Sendable {
             case .int(let v): sqlite3_bind_int64(statement, index, v)
             case .real(let v): sqlite3_bind_double(statement, index, v)
             case .text(let v): sqlite3_bind_text(statement, index, v, -1, transient)
+            case .blob(let v):
+                _ = v.withUnsafeBytes { sqlite3_bind_blob(statement, index, $0.baseAddress, Int32($0.count), transient) }
             }
         }
     }
@@ -129,7 +143,7 @@ public final class Store: @unchecked Sendable {
         defer { lock.unlock() }
         var nodes: [Int64: DirNode] = [:]
         var top: DirNode?
-        try query("SELECT id,parent,name,size,files,recent,modified,unreadable FROM dirs WHERE root=? ORDER BY id",
+        try query("SELECT id,parent,name,size,files,recent,modified,unreadable,inodes FROM dirs WHERE root=? ORDER BY id",
                   [.text(root)]) { s in
             let parent = nodes[sqlite3_column_int64(s, 1)]
             let node = DirNode(name: text(s, 2), parent: parent)
@@ -138,12 +152,25 @@ public final class Store: @unchecked Sendable {
             node.ownRecent = sqlite3_column_int64(s, 5)
             node.ownModified = sqlite3_column_int64(s, 6)
             node.unreadable = sqlite3_column_int(s, 7) != 0
+            if let bytes = sqlite3_column_blob(s, 8) {
+                let raw = UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(s, 8)))
+                node.inodes = stride(from: 0, to: raw.count, by: 8).map {
+                    raw.loadUnaligned(fromByteOffset: $0, as: UInt64.self)
+                }
+            }
             nodes[sqlite3_column_int64(s, 0)] = node
             if let parent { parent.children.append(node) } else { top = node }
         }
         try query("SELECT dir,name,size,modified FROM big_files WHERE root=?", [.text(root)]) { s in
             nodes[sqlite3_column_int64(s, 0)]?.bigFiles.append(BigFile(
                 name: text(s, 1), size: sqlite3_column_int64(s, 2), modified: sqlite3_column_int64(s, 3)))
+        }
+        try query("SELECT dir,name,inode,size,modified,recent FROM links WHERE root=? ORDER BY rowid",
+                  [.text(root)]) { s in
+            nodes[sqlite3_column_int64(s, 0)]?.links.append(LinkedFile(
+                name: text(s, 1), inode: UInt64(bitPattern: sqlite3_column_int64(s, 2)),
+                size: sqlite3_column_int64(s, 3), modified: sqlite3_column_int64(s, 4),
+                recent: sqlite3_column_int(s, 5) != 0))
         }
         top?.aggregate()
         return top
@@ -160,6 +187,7 @@ public final class Store: @unchecked Sendable {
             let root = Value.text(snapshot.root)
             try run("DELETE FROM dirs WHERE root=?", [root])
             try run("DELETE FROM big_files WHERE root=?", [root])
+            try run("DELETE FROM links WHERE root=?", [root])
             try run("INSERT INTO snapshots(root,time,uuid,event_id,used,full_time) VALUES(?,?,?,?,?,?)", [
                 root, .real(snapshot.time.timeIntervalSince1970), .text(snapshot.uuid),
                 .int(Int64(bitPattern: snapshot.eventID)), .int(snapshot.used),
@@ -167,10 +195,11 @@ public final class Store: @unchecked Sendable {
             ])
             let id = sqlite3_last_insert_rowid(db)
 
-            let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?)")
+            let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?,?)")
             let big = try prepare("INSERT INTO big_files VALUES(?,?,?,?,?)")
             let history = try prepare("INSERT OR REPLACE INTO dir_history VALUES(?,?,?)")
-            defer { [dir, big, history].forEach { sqlite3_finalize($0) } }
+            let link = try prepare("INSERT INTO links VALUES(?,?,?,?,?,?,?)")
+            defer { [dir, big, history, link].forEach { sqlite3_finalize($0) } }
 
             var next: Int64 = 0
             var seen = Set<String>()
@@ -182,9 +211,14 @@ public final class Store: @unchecked Sendable {
                 do {
                     try step(dir, [root, .int(current), .int(parent), .text(node.name), .int(node.ownSize),
                                    .int(Int64(node.ownFiles)), .int(node.ownRecent), .int(node.ownModified),
-                                   .int(node.unreadable ? 1 : 0)])
+                                   .int(node.unreadable ? 1 : 0),
+                                   .blob(node.inodes.withUnsafeBytes { Data($0) })])
                     for file in node.bigFiles {
                         try step(big, [root, .int(current), .text(file.name), .int(file.size), .int(file.modified)])
+                    }
+                    for file in node.links {
+                        try step(link, [root, .int(current), .text(file.name), .int(Int64(bitPattern: file.inode)),
+                                        .int(file.size), .int(file.modified), .int(file.recent ? 1 : 0)])
                     }
                     let old = previous[path]
                     if node.size >= historyMinimum {

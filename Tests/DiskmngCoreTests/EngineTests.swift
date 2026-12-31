@@ -111,3 +111,28 @@ func allocated(_ path: String) -> Int64 {
     #expect(second.tree.node(at: box.path + "/gone") == nil)
     #expect(second.tree.node(at: box.path + "/new/deeper") != nil)
 }
+
+@Test func incrementalCountsHardLinksOnce() throws {
+    let box = try Sandbox()
+    let data = try Sandbox()
+    let original = try box.file("one/a", bytes: 500_000)
+    try box.file("two/seed", bytes: 1_000)
+    Thread.sleep(forTimeInterval: 1.5)
+    let engine = Engine(store: try Store(directory: data.url))
+    let first = try #require(try engine.refresh(root: box.path, previous: nil))
+
+    // 変化するのは two だけ。one は読み直さない
+    try FileManager.default.linkItem(atPath: original, toPath: box.path + "/two/b")
+    Thread.sleep(forTimeInterval: 1.5)
+    let second = try #require(try engine.refresh(root: box.path, previous: first.tree))
+    #expect(second.tree.size == first.tree.size)
+    #expect(second.tree.size == scan(box.path).size)
+    #expect(engine.previous(root: box.path)?.size == second.tree.size)
+
+    // 数えていた側を消しても、残った側で数える
+    try FileManager.default.removeItem(atPath: original)
+    Thread.sleep(forTimeInterval: 1.5)
+    let third = try #require(try engine.refresh(root: box.path, previous: second.tree))
+    #expect(third.tree.size == scan(box.path).size)
+    #expect(third.tree.size > 500_000)
+}
