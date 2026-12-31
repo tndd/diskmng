@@ -104,3 +104,62 @@ let fakeRules = SafetyRules(home: "/Users/x", exists: { $0 == "/Users/x/p/packag
         #expect(bounds.insetBy(dx: -0.001, dy: -0.001).contains(rect))
     }
 }
+
+@Test func storeStaysWithinLimit() throws {
+    let box = try Sandbox()
+    let data = try Sandbox()
+    let store = try Store(directory: data.url)
+    for index in 0..<50 { try box.file("folder\(index)/a", bytes: 10_000_000 / 1000) }
+    let tree = scan(box.path)
+    // 履歴が増えるように、大きさを変えながら何度も保存する
+    for round in 0..<30 {
+        for child in tree.children { child.ownSize = Int64(20_000_000 + round * 2_000_000) }
+        tree.aggregate()
+        try store.save(tree, snapshot: Snapshot(root: box.path, time: Date(), uuid: "u", eventID: 1,
+                                                used: 0, fullScanTime: Date()))
+    }
+    let before = try store.usedBytes()
+    store.sizeLimit = before / 2
+    try store.thin(root: box.path)
+    #expect(try store.usedBytes() <= before / 2)
+    #expect(try !store.snapshots(root: box.path).isEmpty)
+    #expect(try store.sizes(root: box.path, at: nil)[box.path] == tree.size, "最新の値は読める")
+}
+
+@Test func trashStopsWhenFolderChanged() throws {
+    let box = try Sandbox()
+    try box.file("junk/a", bytes: 10_000)
+    let trash = Trash(rules: SafetyRules(home: box.path), store: nil)
+    let node = scan(box.path + "/junk")
+    var item = try #require(CartItem(path: box.path + "/junk", size: node.size, expected: Contents(node)))
+    #expect(Contents.read(item.path) == Contents(node))
+
+    try box.file("junk/deeper/new", bytes: 10)
+    let stopped = trash.remove([item], permanently: true)
+    #expect(stopped.removed.isEmpty)
+    #expect(stopped.changed == [item])
+    #expect(FileManager.default.fileExists(atPath: box.path + "/junk/a"))
+
+    item.expected = nil
+    #expect(trash.remove([item], permanently: true).removed.count == 1)
+}
+
+/// 実際の launchd を使う。ログインしていない環境では確認できないので飛ばす
+@Test(.enabled(if: LaunchAgents.launchctl("print", "gui/\(getuid())")))
+func removingAgentStopsJob() throws {
+    let box = try Sandbox()
+    let label = "io.github.tndd.diskmng.test.\(UUID().uuidString)"
+    let path = box.path + "/LaunchAgents/\(label).plist"
+    try FileManager.default.createDirectory(atPath: box.path + "/LaunchAgents", withIntermediateDirectories: true)
+    let plist: NSDictionary = ["Label": label, "ProgramArguments": ["/bin/sleep", "60"], "RunAtLoad": true]
+    try plist.write(to: URL(fileURLWithPath: path))
+    let domain = "gui/\(getuid())"
+    try #require(LaunchAgents.launchctl("bootstrap", domain, path))
+    defer { _ = LaunchAgents.launchctl("bootout", "\(domain)/\(label)") }
+
+    let item = try #require(CartItem(path: path, size: 1))
+    let result = Trash(rules: SafetyRules(home: box.path), store: nil).remove([item], permanently: true)
+    #expect(result.removed.count == 1)
+    #expect(result.runningAgents.isEmpty)
+    #expect(!LaunchAgents.launchctl("print", "\(domain)/\(label)"))
+}
