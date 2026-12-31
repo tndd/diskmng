@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "概要", disk = "ディスク", growth = "増加", apps = "アプリ", developer = "開発者向け"
+    case overview = "概要", disk = "ディスク", apps = "アプリ", growth = "増加", developer = "開発者向け"
     var id: String { rawValue }
     var symbol: String {
         switch self {

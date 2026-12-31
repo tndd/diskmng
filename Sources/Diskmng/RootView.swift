@@ -131,22 +131,33 @@ struct SidebarLabel: View {
 
     private var color: Color {
         switch section {
-        case .overview: .blue
+        case .overview: .purple
         case .disk: .gray
         case .growth: .green
-        case .apps: .indigo
+        case .apps: .blue
         case .developer: .orange
         }
     }
 
-    var body: some View {
-        HStack(spacing: 9) {
+    /// アプリは App Store の「A」のアイコンを、この Mac から読んで使う
+    private static let appStore = NSWorkspace.shared.icon(forFile: "/System/Applications/App Store.app")
+
+    @ViewBuilder private var icon: some View {
+        if section == .apps {
+            // システムのアイコンは周りに余白があるので、少し大きく描いて他と揃える
+            Image(nsImage: Self.appStore).resizable().frame(width: 32, height: 32).frame(width: 26, height: 26)
+        } else {
             Image(systemName: section.symbol)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 26, height: 26)
                 .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .accessibilityHidden(true)
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            icon.accessibilityHidden(true)
             Text(section.rawValue).font(.system(size: 15))
         }
         .padding(.vertical, 3)
