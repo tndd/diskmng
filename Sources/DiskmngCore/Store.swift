@@ -20,6 +20,8 @@ public final class Store: @unchecked Sendable {
     private var db: OpaquePointer?
     private let lock = NSRecursiveLock()
     public let url: URL
+    /// 記録全体の大きさの上限
+    public var sizeLimit: Int64 = 200_000_000
 
     /// 履歴として残すフォルダの最小サイズと、記録し直す最小の変化量
     private let historyMinimum: Int64 = 10_000_000
@@ -294,8 +296,48 @@ public final class Store: @unchecked Sendable {
             if !kept.insert(key).inserted { drop.append(snapshot.id) }
         }
         for id in drop.sorted() { try remove(snapshot: id, root: root) }
+        try enforceLimit(keeping: root)
         // 書き込みログが本体より大きく残らないように切り詰める
         try exec("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+
+    /// 使っているページの大きさ(消して空いた分は含めない)
+    func usedBytes() throws -> Int64 {
+        var values: [Int64] = []
+        for pragma in ["page_count", "freelist_count", "page_size"] {
+            try query("PRAGMA \(pragma)") { values.append(sqlite3_column_int64($0, 0)) }
+        }
+        return (values[0] - values[1]) * values[2]
+    }
+
+    /// 上限を超えたら、古い記録から消す。それでも超える場合は、今の対象以外の記録を丸ごと消す。
+    /// 今の対象の最新の記録は残す
+    private func enforceLimit(keeping root: String) throws {
+        var removed = false
+        while try usedBytes() > sizeLimit {
+            var victim: (id: Int64, root: String)?
+            try query("""
+                SELECT id, root FROM snapshots s WHERE id < (SELECT MAX(id) FROM snapshots WHERE root=s.root)
+                ORDER BY time LIMIT 1
+                """) { victim = (sqlite3_column_int64($0, 0), text($0, 1)) }
+            if let victim {
+                try remove(snapshot: victim.id, root: victim.root)
+            } else {
+                var other: String?
+                try query("SELECT root FROM snapshots WHERE root<>? ORDER BY time LIMIT 1", [.text(root)]) {
+                    other = text($0, 0)
+                }
+                guard let other else { break }
+                try run("DELETE FROM dir_history WHERE snapshot IN (SELECT id FROM snapshots WHERE root=?)",
+                        [.text(other)])
+                for table in ["snapshots", "dirs", "big_files", "links"] {
+                    try run("DELETE FROM \(table) WHERE root=?", [.text(other)])
+                }
+            }
+            removed = true
+        }
+        // 空いた分をファイルから返す
+        if removed { try exec("VACUUM") }
     }
 
     private func remove(snapshot id: Int64, root: String) throws {
