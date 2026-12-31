@@ -20,7 +20,7 @@ struct Sandbox: ~Copyable {
     func file(_ relative: String, bytes: Int) throws -> String {
         let target = url.appendingPathComponent(relative)
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data((0..<bytes).map { UInt8(truncatingIfNeeded: $0 &* 31) }).write(to: target)
+        try Data(repeating: 0xA5, count: bytes).write(to: target)
         return target.path
     }
 }
