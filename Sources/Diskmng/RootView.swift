@@ -119,9 +119,9 @@ struct AccessNotice: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-                Label("フルディスクアクセスがありません", systemImage: "lock")
+                Label("フルディスクアクセスは任意です", systemImage: "lock")
                     .font(.headline)
-                Text("一部のフォルダは「未計測」になります。システム設定の「プライバシーとセキュリティ > フルディスクアクセス」で diskmng を許可してください。")
+                Text("許可しなくても使えます。ただしメールや他のアプリのデータなど、macOS が保護している場所は「未計測」になり、合計が実際より小さくなります。含めたい場合は、システム設定の「プライバシーとセキュリティ > フルディスクアクセス」で diskmng を許可してください。")
                     .fixedSize(horizontal: false, vertical: true)
                 Button("システム設定を開く") {
                     NSWorkspace.shared.open(URL(string:

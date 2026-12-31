@@ -18,7 +18,7 @@ macOS 向けのディスク把握・削除ユーティリティ(名前は仮)。
 ./scripts/install.sh
 ```
 
-`/Applications/diskmng.app` が差し替わります。全体を測るには、システム設定の「フルディスクアクセス」で diskmng を許可してください。アドホック署名のため、ビルドし直すと再び許可が必要になる場合があります。
+`/Applications/diskmng.app` が差し替わります。フルディスクアクセスは任意です。許可しない場合、macOS が保護している場所は「未計測」になります。アドホック署名のため、ビルドし直すと再び許可が必要になる場合があります。
 
 ## テストと計測
 
@@ -34,3 +34,6 @@ swift run -c release diskmng-cli scan ~/Library
 削除は既定でゴミ箱への移動です。安全度の表示は目安なので、内容を確認してから削除してください。
 
 設計は [docs/design.md](docs/design.md) を参照してください。
+
+## ライセンス
+[MIT](LICENSE)

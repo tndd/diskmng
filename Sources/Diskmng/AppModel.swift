@@ -76,6 +76,10 @@ final class AppModel {
     private(set) var items: [Item] = []
     var selection = Set<String>()
     var expanded = Set<String>()
+    /// 長方形の図で、クリックして中身を展開したフォルダ
+    var unfolded = Set<String>()
+    /// 図で読んだフォルダの中身。マウスを動かすたびに読み直さないようにする
+    @ObservationIgnored private var listed: [String: [Item]] = [:]
 
     private(set) var isScanning = false
     private(set) var progress: ScanProgress?
@@ -138,6 +142,8 @@ final class AppModel {
         items = []
         selection = []
         expanded = []
+        unfolded = []
+        listed = [:]
         cart = []
         report = GrowthReport()
         isScanning = true
@@ -213,6 +219,7 @@ final class AppModel {
     private func show(_ newTree: DirNode) {
         var path = current?.path
         tree = newTree
+        listed = [:]
         volume = VolumeInfo(path: newTree.path)
         var node: DirNode?
         while node == nil, let candidate = path, candidate.count > newTree.path.count {
@@ -228,6 +235,14 @@ final class AppModel {
         current = node
         items = Items.children(of: node, listFiles: true)
         if !keepSelection { selection = [] }
+    }
+
+    func contents(of node: DirNode) -> [Item] {
+        let path = node.path
+        if let cached = listed[path] { return cached }
+        let found = Items.children(of: node, listFiles: true)
+        listed[path] = found
+        return found
     }
 
     func goUp() {
