@@ -7,42 +7,81 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         NavigationSplitView {
-            List(Section.allCases, selection: Binding(
-                get: { model.section }, set: { model.section = $0 ?? .overview })
+            List(Section.allCases.filter { $0 != .developer }, selection: Binding(
+                get: { model.section == .developer ? nil : model.section },
+                set: { if let section = $0 { model.section = section } })
             ) { section in
                 Label(section.rawValue, systemImage: section.symbol).tag(section)
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 180)
+            .safeAreaInset(edge: .bottom, spacing: 0) { developerRow }
+            .navigationSplitViewColumnWidth(min: 160, ideal: 190)
         } detail: {
-            VStack(spacing: 0) {
-                content.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if !model.cart.isEmpty { CartBar() }
-                statusBar
-            }
-            .toolbar {
-                ToolbarItem {
-                    Menu {
-                        TargetButtons()
-                    } label: {
-                        Label(targetName, systemImage: "folder")
-                    }
-                    .disabled(model.isScanning)
-                    .labelStyle(.titleAndIcon)
-                }
-                ToolbarItem {
-                    if model.isScanning {
-                        Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
-                    } else {
-                        Button("更新", systemImage: "arrow.clockwise") { model.refresh() }
-                            .disabled(model.root == nil)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 0) {
+                        if !model.cart.isEmpty && model.section != .overview { CartBar() }
+                        if model.isScanning { scanBar }
                     }
                 }
-            }
-            .navigationTitle(model.section.rawValue)
+                .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        Menu {
+                            TargetButtons()
+                        } label: {
+                            Label(targetName, systemImage: "folder")
+                        }
+                        .disabled(model.isScanning)
+                        .labelStyle(.titleAndIcon)
+                    }
+                    ToolbarItem {
+                        if model.isScanning {
+                            Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
+                        } else {
+                            Button("更新", systemImage: "arrow.clockwise") { model.refresh() }
+                                .disabled(model.root == nil)
+                        }
+                    }
+                }
+                .navigationTitle(model.section.rawValue)
+                .navigationSubtitle(subtitle)
         }
         .alert("diskmng", isPresented: Binding(
             get: { model.message != nil }, set: { if !$0 { model.message = nil } })
         ) { Button("OK") {} } message: { Text(model.message ?? "") }
+        .confirmationDialog("中身が変わっています。それでも削除しますか?", isPresented: Binding(
+            get: { model.changed != nil }, set: { if !$0 { model.changed = nil } })
+        ) {
+            Button(model.changed?.permanently == true ? "完全に削除" : "ゴミ箱に入れる", role: .destructive) {
+                Task { await model.removeChanged() }
+            }
+        } message: {
+            Text("走査した後にファイルが増えたか、書き換わりました。\n"
+                 + (model.changed?.items.prefix(5).map { Paths.display($0.path) }.joined(separator: "\n") ?? ""))
+        }
+    }
+
+    private var developerRow: some View {
+        Button {
+            model.section = .developer
+        } label: {
+            Label(Section.developer.rawValue, systemImage: Section.developer.symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(model.section == .developer ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(model.section == .developer ? .isSelected : [])
+        .padding(10)
+    }
+
+    private var subtitle: String {
+        guard !model.isScanning, let tree = model.tree else { return "" }
+        let unreadable = tree.unreadableCount > 0 ? "・未計測のフォルダ \(tree.unreadableCount.formatted())" : ""
+        return model.status + unreadable
     }
 
     private var targetName: String {
@@ -68,20 +107,14 @@ struct RootView: View {
         }
     }
 
-    private var statusBar: some View {
+    private var scanBar: some View {
         HStack(spacing: 8) {
-            if model.isScanning {
-                ProgressView().controlSize(.small)
-                if let progress = model.progress {
-                    Text("\(progress.files.formatted())ファイル / \(ByteFormat.string(progress.size))")
-                        .monospacedDigit()
-                }
+            ProgressView().controlSize(.small)
+            if let progress = model.progress {
+                Text("\(progress.files.formatted())ファイル / \(ByteFormat.string(progress.size))").monospacedDigit()
             }
             Text(model.status)
             Spacer()
-            if let tree = model.tree, tree.unreadableCount > 0 {
-                Text("未計測のフォルダ \(tree.unreadableCount.formatted())")
-            }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -143,7 +176,7 @@ struct ScanningView: View {
         Canvas { context, size in
             let rects = Treemap.layout(buckets.map { Double($0.size) }, in: CGRect(origin: .zero, size: size))
             for (index, rect) in rects.enumerated() where rect.width > 1 && rect.height > 1 {
-                context.fill(Path(rect.insetBy(dx: 1, dy: 1)), with: .color(Palette.branch(index)))
+                context.fill(cellPath(rect, depth: 0), with: .color(Palette.branch(index, depth: 0)))
                 drawLabel(context, buckets[index].name, ByteFormat.string(buckets[index].size), in: rect)
             }
         }
@@ -158,7 +191,7 @@ struct CartBar: View {
     @State private var confirmPermanent = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        ActionBar {
             Image(systemName: "basket").font(.title3)
             VStack(alignment: .leading) {
                 Text("回収かご: \(model.cart.count)項目 / \(ByteFormat.string(model.cartSize))").font(.headline)
@@ -175,8 +208,6 @@ struct CartBar: View {
             }
             .buttonStyle(.borderedProminent)
         }
-        .padding(12)
-        .background(.regularMaterial)
         .disabled(model.isScanning)
         .confirmationDialog("\(model.cart.count)項目を完全に削除しますか?", isPresented: $confirmPermanent) {
             Button("完全に削除", role: .destructive) {
@@ -203,5 +234,34 @@ struct CartBar: View {
             }
         }
         .frame(width: 520, height: 320)
+    }
+}
+
+/// 画面下の操作の帯。macOS 26 以降は浮かぶガラス、それより前は下に固定した帯
+struct ActionBar<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            HStack(spacing: 12) { content }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .glassEffect(.regular, in: .capsule)
+                .padding(12)
+        } else {
+            fixed
+        }
+        #else
+        fixed
+        #endif
+    }
+
+    private var fixed: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 12) { content }.padding(12)
+        }
+        .background(.bar)
     }
 }

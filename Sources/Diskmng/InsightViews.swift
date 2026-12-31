@@ -3,40 +3,178 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
+    /// 全フォルダを調べるので、画面とは別のスレッドで集める
+    @State private var candidates: [Candidate]?
+    @State private var selected = Set<String>()
+    @State private var confirmPermanent = false
+
+    private var chosen: [Candidate] { (candidates ?? []).filter { selected.contains($0.id) } }
+
+    private func total(_ list: [Candidate]) -> Int64 { list.reduce(0) { $0 + $1.size } }
 
     var body: some View {
-        Form {
-            if !model.hasFullDiskAccess { AccessNotice() }
-            if let volume = model.volume, let tree = model.tree {
-                SwiftUI.Section("ボリューム") {
-                    Gauge(value: Double(volume.used), in: 0...Double(max(1, volume.total))) {
-                        Text("使用中 \(ByteFormat.string(volume.used)) / \(ByteFormat.string(volume.total))")
-                    }
-                    .gaugeStyle(.accessoryLinearCapacity)
-                    LabeledContent("空き", value: ByteFormat.string(volume.free))
-                    LabeledContent("走査した合計", value: ByteFormat.string(tree.size))
-                    if tree.path == Paths.dataVolume {
-                        LabeledContent("システム・スナップショット・パージ可能・未計測",
-                                       value: ByteFormat.string(max(0, volume.used - tree.size)))
-                    }
+        let list = candidates ?? []
+        let regenerable = list.filter { $0.level == .regenerable }
+        let caution = list.filter { $0.level != .regenerable }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !model.hasFullDiskAccess { AccessNotice() }
+                if candidates == nil {
+                    ProgressView("消せるものを探しています").frame(maxWidth: .infinity)
+                } else {
+                    Text(list.isEmpty ? "大きな候補は見つかりませんでした"
+                         : "\(ByteFormat.string(total(list))) を空けられそうです")
+                        .font(.title.bold())
                 }
-            }
-            SwiftUI.Section("気になる増え方") {
-                if model.report.anomalies.isEmpty {
-                    Text(model.report.interval == nil
-                         ? "比較できる記録がまだありません。1時間以上あけて開くと表示されます。"
-                         : "異常な増え方は見つかりませんでした。")
-                    .foregroundStyle(.secondary)
+                if let volume = model.volume {
+                    CapacityBar(volume: volume, regenerable: total(regenerable), caution: total(caution))
                 }
-                ForEach(model.report.anomalies) { AnomalyRow(anomaly: $0) }
+                group("作り直されるもの", "消しても自動で戻る", regenerable)
+                group("確認してから", "失うものがあり得る", caution)
+                anomalies
             }
-            SwiftUI.Section("大きい項目") {
-                ForEach(Array(model.items.prefix(8))) { item in
-                    PathRow(path: item.path, title: item.name, detail: ByteFormat.string(item.size))
+            .frame(maxWidth: 780)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !chosen.isEmpty { bar }
+        }
+        .task(id: model.tree.map(ObjectIdentifier.init)) {
+            guard let tree = model.tree else { return }
+            let rules = model.rules
+            let found = await Task.detached { Cleanup.candidates(tree, rules: rules) }.value
+            candidates = found
+            selected = Set(found.filter { $0.level == .regenerable }.map(\.id))
+        }
+    }
+
+    @ViewBuilder private func group(_ title: String, _ note: String, _ list: [Candidate]) -> some View {
+        if !list.isEmpty {
+            Card {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title).bold()
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(ByteFormat.string(total(list))).bold().monospacedDigit()
+                }
+                ForEach(list) { candidate in
+                    Divider()
+                    row(candidate)
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func row(_ candidate: Candidate) -> some View {
+        let detail = candidate.paths.count > 1 ? "\(candidate.detail)・\(candidate.paths.count)か所" : candidate.detail
+        return HStack(spacing: 12) {
+            Toggle(isOn: Binding(
+                get: { selected.contains(candidate.id) },
+                set: { if $0 { selected.insert(candidate.id) } else { selected.remove(candidate.id) } })
+            ) {
+                VStack(alignment: .leading) {
+                    Text(candidate.title)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            Spacer()
+            SafetyBadge(level: candidate.level)
+            Text(ByteFormat.string(candidate.size)).bold().monospacedDigit().frame(width: 80, alignment: .trailing)
+            Button("場所を見る", systemImage: "arrow.right.circle") {
+                if let path = candidate.paths.first { model.reveal(path: path) }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.borderless)
+        }
+        .contextMenu { ItemMenu(paths: candidate.paths) }
+    }
+
+    private var anomalies: some View {
+        Card {
+            Text("気になる増え方").bold()
+            if model.report.anomalies.isEmpty {
+                Text(model.report.interval == nil
+                     ? "比較できる記録がまだありません。1時間以上あけて開くと表示されます。"
+                     : "異常な増え方は見つかりませんでした。")
+                .foregroundStyle(.secondary)
+            }
+            ForEach(model.report.anomalies) { anomaly in
+                Divider()
+                AnomalyRow(anomaly: anomaly)
+            }
+        }
+    }
+
+    private var bar: some View {
+        ActionBar {
+            Text("\(chosen.count)件を選択中 / \(ByteFormat.string(total(chosen)))").font(.headline)
+            Spacer()
+            Button("完全に削除…", role: .destructive) { confirmPermanent = true }
+            Button("ゴミ箱に入れる") { remove(permanently: false) }.buttonStyle(.borderedProminent)
+        }
+        .disabled(model.isScanning)
+        .confirmationDialog("\(chosen.count)件を完全に削除しますか?", isPresented: $confirmPermanent) {
+            Button("完全に削除", role: .destructive) { remove(permanently: true) }
+        } message: {
+            Text("この操作は取り消せません。\n" + chosen.map(\.title).joined(separator: "、"))
+        }
+    }
+
+    private func remove(permanently: Bool) {
+        let items = model.cartItems(chosen.flatMap(\.paths))
+        guard !items.isEmpty else { return }
+        Task { await model.remove(items, permanently: permanently) }
+    }
+}
+
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) { content }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+/// ボリュームの内訳
+struct CapacityBar: View {
+    let volume: VolumeInfo
+    let regenerable: Int64
+    let caution: Int64
+
+    var body: some View {
+        let parts: [(String, Int64, Color)] = [
+            ("使用中", max(0, volume.used - regenerable - caution), .gray),
+            ("消しやすい", regenerable, .green),
+            ("要確認", caution, .orange),
+            ("空き", volume.free, Color.gray.opacity(0.2)),
+        ]
+        VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geometry in
+                HStack(spacing: 0) {
+                    ForEach(parts, id: \.0) { part in
+                        part.2.frame(width: geometry.size.width * Double(part.1) / Double(max(1, volume.total)))
+                    }
+                }
+            }
+            .frame(height: 14)
+            .clipShape(Capsule())
+            HStack(spacing: 16) {
+                ForEach(parts, id: \.0) { part in
+                    HStack(spacing: 4) {
+                        Circle().fill(part.2).frame(width: 8, height: 8)
+                        Text("\(part.0) \(ByteFormat.string(part.1))")
+                    }
+                }
+                Spacer()
+                Text("全体 \(ByteFormat.string(volume.total))")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -146,38 +284,14 @@ struct GrowthView: View {
 }
 
 struct DeveloperView: View {
-    struct Artifact: Identifiable, Sendable {
-        var path: String
-        var size: Int64
-        var touched: Int64
-        var verdict: Verdict
-        var id: String { path }
-    }
-
     @Environment(AppModel.self) private var model
     @State private var oldOnly = false
     /// 全フォルダを調べるので、画面とは別のスレッドで集める
-    @State private var found: [Artifact]?
+    @State private var found: [DeveloperArtifact]?
 
-    private var artifacts: [Artifact] {
-        let limit = Int64(Date().timeIntervalSince1970) - 180 * 86_400
+    private var artifacts: [DeveloperArtifact] {
+        let limit = Int64(Date().timeIntervalSince1970) - Cleanup.staleAge
         return (found ?? []).filter { !oldOnly || $0.touched < limit }
-    }
-
-    nonisolated private static func collect(_ tree: DirNode, rules: SafetyRules) -> [Artifact] {
-        var result: [Artifact] = []
-        tree.walk { node in
-            guard let verdict = rules.developerArtifact(Paths.display(node.path)) else { return true }
-            // 生成物自身を除いた、プロジェクトの最終更新
-            let parent = node.parent
-            let touched = max(parent?.ownModified ?? node.modified,
-                              parent?.children.filter { $0 !== node }.map(\.modified).max() ?? 0)
-            if node.size >= 10_000_000 {
-                result.append(Artifact(path: node.path, size: node.size, touched: touched, verdict: verdict))
-            }
-            return false
-        }
-        return result.sorted { $0.size > $1.size }
     }
 
     var body: some View {
@@ -219,7 +333,7 @@ struct DeveloperView: View {
         .task(id: model.tree.map(ObjectIdentifier.init)) {
             guard let tree = model.tree else { return }
             let rules = model.rules
-            found = await Task.detached { Self.collect(tree, rules: rules) }.value
+            found = await Task.detached { Cleanup.artifacts(tree, rules: rules) }.value
         }
     }
 }
