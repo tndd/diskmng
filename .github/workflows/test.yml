@@ -2,7 +2,7 @@ name: test
 
 on:
   push:
-    branches: [main, claude/design-and-remaining-issues-faa606]
+    branches: [main]
 
 permissions:
   contents: read
