@@ -95,7 +95,7 @@ final class AppModel {
     @ObservationIgnored private var verdicts: [String: Verdict] = [:]
     /// フォルダごとに固定した色の番号。次に起動しても変えない
     @ObservationIgnored private var folderColors =
-        UserDefaults.standard.dictionary(forKey: "folderColors") as? [String: Int] ?? [:]
+        UserDefaults.standard.dictionary(forKey: AppModel.colorsKey) as? [String: Int] ?? [:]
 
     let rules = SafetyRules()
     let store: Store?
@@ -240,6 +240,9 @@ final class AppModel {
 
     // MARK: - 色
 
+    /// 色の並びを変えた場合は名前も変えて、割り当て直す
+    private static let colorsKey = "folderColors.2"
+
     private func anchor(_ path: String) -> String {
         FolderColors.anchor(of: Paths.display(path), root: Paths.display(tree?.path ?? root ?? "/"),
                             home: rules.home)
@@ -248,7 +251,7 @@ final class AppModel {
     private func assign(_ anchors: [String]) {
         let before = folderColors.count
         FolderColors.assign(anchors, to: &folderColors, count: Palette.branchCount)
-        if folderColors.count != before { defaults.set(folderColors, forKey: "folderColors") }
+        if folderColors.count != before { defaults.set(folderColors, forKey: Self.colorsKey) }
     }
 
     /// 大きい順に色を決めておく。どちらの図を先に開いても同じ色になる

@@ -4,8 +4,10 @@ import SwiftUI
 enum Palette {
     /// Finder のタグ色を、鮮やかさを保ったまま暗くした色。ライトでもダークでも同じにする
     private static let blue = 0x0A7AE6, green = 0x1FA33C, orange = 0xD97F00
-    private static let purple = 0xA64FD0, red = 0xDE473F, yellow = 0xB89B00, gray = 0x6C6C70
-    private static let branches = [blue, green, orange, purple, red, yellow]
+    private static let purple = 0xA64FD0, red = 0xDE473F, yellow = 0xB89B00, gray = 0x7C7C80
+    private static let spaceGray = 0x4E5058
+    /// 色は大きいフォルダから順に割り当てるので、先頭が一番大きいフォルダの色になる
+    private static let branches = [spaceGray, blue, green, orange, purple, red, yellow]
     /// 図の上の文字。塗りが常に濃いので、外観によらず白にする
     static let ink = Color.white
 
