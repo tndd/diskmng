@@ -225,9 +225,9 @@ struct TreemapView: View {
                 for cell in cells {
                     let path = cellPath(cell.rect, depth: cell.depth)
                     if model.selection.contains(cell.item.id) {
-                        context.stroke(path, with: .color(Palette.ink), lineWidth: 3)
+                        context.stroke(path, with: .color(.primary), lineWidth: 3)
                     } else if hovered == cell.item.id {
-                        context.stroke(path, with: .color(.black.opacity(0.45)), lineWidth: 1.5)
+                        context.stroke(path, with: .color(.primary.opacity(0.5)), lineWidth: 1.5)
                     }
                 }
             }
@@ -294,7 +294,7 @@ struct SunburstView: View {
             path.closeSubpath()
             context.fill(path, with: .color(model.color(for: arc.item, branch: arc.branch, depth: arc.depth)))
             let selected = model.selection.contains(arc.item.id)
-            context.stroke(path, with: .color(selected ? Palette.ink : Color(nsColor: .windowBackgroundColor)),
+            context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
         }
         // 名前は、入る大きさの扇形にだけ出す

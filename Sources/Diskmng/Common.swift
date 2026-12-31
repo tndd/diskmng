@@ -2,15 +2,16 @@ import DiskmngCore
 import SwiftUI
 
 enum Palette {
-    /// iPhone 5c の背面のような明るい色。ライトでもダークでも同じにする
-    private static let branches = [0x5EC4EE, 0x9BD86A, 0xFF7A70, 0xF8E36B, 0xF4F3EF, 0xFFA8BC, 0xBFA9F2, 0xFFB865]
-    private static let spaceGray = 0xA7A8AD
-    /// 図の上の文字と枠。塗りが常に明るいので、外観によらず暗い色にする
-    static let ink = Color.black.opacity(0.85)
+    /// Finder のタグ色を、鮮やかさを保ったまま暗くした色。ライトでもダークでも同じにする
+    private static let blue = 0x0A7AE6, green = 0x1FA33C, orange = 0xD97F00
+    private static let purple = 0xA64FD0, red = 0xDE473F, yellow = 0xB89B00, gray = 0x6C6C70
+    private static let branches = [blue, green, orange, purple, red, yellow]
+    /// 図の上の文字。塗りが常に濃いので、外観によらず白にする
+    static let ink = Color.white
 
-    /// 深い階層ほど白を混ぜて薄くする
+    /// 深い階層ほど白を少し混ぜて、親と区別する
     private static func tint(_ hex: Int, depth: Int) -> Color {
-        let white = [0, 0.35, 0.6][min(depth, 2)]
+        let white = [0, 0.16, 0.28][min(depth, 2)]
         func channel(_ shift: Int) -> Double {
             let value = Double(hex >> shift & 0xFF) / 255
             return value + (1 - value) * white
@@ -19,7 +20,7 @@ enum Palette {
     }
 
     static func branch(_ index: Int, depth: Int) -> Color { tint(branches[index % branches.count], depth: depth) }
-    static func rest(depth: Int) -> Color { tint(spaceGray, depth: depth) }
+    static func rest(depth: Int) -> Color { tint(gray, depth: depth) }
 
     static func safety(_ level: Safety) -> Color {
         switch level {
@@ -33,10 +34,10 @@ enum Palette {
     /// 図を安全度で塗る色
     static func safetyFill(_ level: Safety, depth: Int) -> Color {
         let hex = switch level {
-        case .regenerable: 0x9BD86A
-        case .caution: 0xFFB865
-        case .protected: 0xFF7A70
-        case .unknown: spaceGray
+        case .regenerable: green
+        case .caution: orange
+        case .protected: red
+        case .unknown: gray
         }
         return tint(hex, depth: depth)
     }
@@ -45,7 +46,7 @@ enum Palette {
     static func growthFill(_ perDay: Double?, depth: Int) -> Color {
         guard let perDay, perDay > 1_000_000 else { return rest(depth: depth) }
         let level = min(1, (log10(perDay) - 6) / 3)
-        let hex = level < 0.34 ? 0xF8E36B : level < 0.67 ? 0xFFB865 : 0xFF7A70
+        let hex = level < 0.34 ? yellow : level < 0.67 ? orange : red
         return tint(hex, depth: depth)
     }
 }
