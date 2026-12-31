@@ -205,7 +205,8 @@ struct ScanningView: View {
         Canvas { context, size in
             let rects = Treemap.layout(buckets.map { Double($0.size) }, in: CGRect(origin: .zero, size: size))
             for (index, rect) in rects.enumerated() where rect.width > 1 && rect.height > 1 {
-                context.fill(cellPath(rect, depth: 0), with: .color(Palette.branch(index, depth: 0)))
+                context.fill(cellPath(rect, depth: 0), with: .color(Palette.branch(
+                    model.colorIndex((model.root ?? "") + "/" + buckets[index].name), depth: 0)))
                 drawLabel(context, buckets[index].name, ByteFormat.string(buckets[index].size), in: rect)
             }
         }

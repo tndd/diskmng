@@ -199,3 +199,21 @@ func removingAgentStopsJob() throws {
     #expect(move(.parent, "a2") == "a")
     #expect(move(.child, "b1") == nil)
 }
+
+@Test func folderColorsStayFixed() {
+    func anchor(_ path: String, root: String) -> String {
+        FolderColors.anchor(of: path, root: root, home: "/Users/x")
+    }
+    #expect(anchor("/Users/x/Library/Caches/a", root: "/Users/x") == "/Users/x/Library")
+    #expect(anchor("/Users/x/Library/Caches/a", root: "/") == "/Users/x/Library", "対象が変わっても同じ")
+    #expect(anchor("/Users/x", root: "/") == "/Users")
+    #expect(anchor("/Applications/a.app", root: "/") == "/Applications")
+    #expect(anchor("/Users/x/repo/dev/a", root: "/Users/x/repo") == "/Users/x/repo/dev")
+
+    var colors: [String: Int] = [:]
+    FolderColors.assign(["a", "b", "c"], to: &colors, count: 6)
+    #expect(colors == ["a": 0, "b": 1, "c": 2])
+    // 大きさの順位が入れ替わり、新しいフォルダが増えても、決まった色は変わらない
+    FolderColors.assign(["d", "c", "a", "b"], to: &colors, count: 6)
+    #expect(colors == ["a": 0, "b": 1, "c": 2, "d": 3])
+}

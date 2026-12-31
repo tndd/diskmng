@@ -93,6 +93,9 @@ final class AppModel {
     /// 中身が変わっていたので止めた項目。確認が取れたら削除する
     var changed: (items: [CartItem], permanently: Bool)?
     @ObservationIgnored private var verdicts: [String: Verdict] = [:]
+    /// フォルダごとに固定した色の番号。次に起動しても変えない
+    @ObservationIgnored private var folderColors =
+        UserDefaults.standard.dictionary(forKey: "folderColors") as? [String: Int] ?? [:]
 
     let rules = SafetyRules()
     let store: Store?
@@ -226,12 +229,47 @@ final class AppModel {
         listed = [:]
         verdicts = [:]
         volume = VolumeInfo(path: newTree.path)
+        assignColors(newTree)
         var node: DirNode?
         while node == nil, let candidate = path, candidate.count > newTree.path.count {
             node = newTree.node(at: candidate)
             path = (candidate as NSString).deletingLastPathComponent
         }
         open(node ?? newTree, keepSelection: true)
+    }
+
+    // MARK: - 色
+
+    private func anchor(_ path: String) -> String {
+        FolderColors.anchor(of: Paths.display(path), root: Paths.display(tree?.path ?? root ?? "/"),
+                            home: rules.home)
+    }
+
+    private func assign(_ anchors: [String]) {
+        let before = folderColors.count
+        FolderColors.assign(anchors, to: &folderColors, count: Palette.branchCount)
+        if folderColors.count != before { defaults.set(folderColors, forKey: "folderColors") }
+    }
+
+    /// 大きい順に色を決めておく。どちらの図を先に開いても同じ色になる
+    private func assignColors(_ tree: DirNode) {
+        var folders = [tree]
+        if let home = tree.node(at: tree.path == Paths.dataVolume ? Paths.dataVolume + rules.home : rules.home),
+           home !== tree {
+            folders.append(home)
+        }
+        for folder in folders {
+            var seen = Set<String>()
+            assign(folder.children.sorted { $0.size > $1.size }.map { anchor($0.path) }
+                .filter { seen.insert($0).inserted })
+        }
+    }
+
+    /// フォルダの色の番号
+    func colorIndex(_ path: String) -> Int {
+        let key = anchor(path)
+        if folderColors[key] == nil { assign([key]) }
+        return folderColors[key] ?? 0
     }
 
     // MARK: - 移動と選択

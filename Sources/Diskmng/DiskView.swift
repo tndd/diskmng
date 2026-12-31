@@ -89,10 +89,13 @@ struct ItemMenu: View {
 }
 
 extension AppModel {
-    func color(for item: Item, branch: Int, depth: Int) -> Color {
+    /// 場所で色分けする時は、フォルダだけに色を付け、ファイルはグレーにする
+    func color(for item: Item, depth: Int) -> Color {
         if item.kind == .rest { return Palette.rest(depth: depth) }
         switch colorMode {
-        case .branch: return Palette.branch(branch, depth: depth)
+        case .branch:
+            return item.kind == .folder ? Palette.branch(colorIndex(item.path), depth: depth)
+                : Palette.rest(depth: depth)
         case .safety: return Palette.safetyFill(verdict(item.path).level, depth: depth)
         case .growth: return Palette.growthFill(report.perDay(item.path), depth: depth)
         }
@@ -165,7 +168,6 @@ struct TreemapView: View {
     private struct Cell {
         var item: Item
         var rect: CGRect
-        var branch: Int
         var depth: Int
         var open: Bool
     }
@@ -176,25 +178,24 @@ struct TreemapView: View {
     /// 一番上の階層は大きければ自動で、それより下はクリックしたものを展開する
     private func cells(in size: CGSize) -> [Cell] {
         var result: [Cell] = []
-        func place(_ items: [Item], in area: CGRect, depth: Int, branch: Int?) {
+        func place(_ items: [Item], in area: CGRect, depth: Int) {
             let shown = Array(items.prefix(depth == 0 ? 200 : 80))
             let rects = Treemap.layout(shown.map { Double($0.size) }, in: area)
-            for (index, (item, rect)) in zip(shown, rects).enumerated() where rect.width > 3 && rect.height > 3 {
+            for (item, rect) in zip(shown, rects) where rect.width > 3 && rect.height > 3 {
                 let asked = model.unfolded.contains(item.id)
                 let automatic = depth == 0 && rect.width > 70 && rect.height > 60
                 let open = item.node != nil && fits(rect) && (asked || automatic)
-                let color = branch ?? index
-                result.append(Cell(item: item, rect: rect, branch: color, depth: depth, open: open))
+                result.append(Cell(item: item, rect: rect, depth: depth, open: open))
                 guard open, let node = item.node else { continue }
                 // 上の帯は名前を出し、クリックで閉じる場所にする
                 let header: CGFloat = rect.height > 80 ? 36 : 20
                 let inner = CGRect(x: rect.minX + 4, y: rect.minY + header,
                                    width: rect.width - 8, height: rect.height - header - 4)
                 let children = asked ? model.contents(of: node) : Items.children(of: node, listFiles: false)
-                place(children, in: inner, depth: depth + 1, branch: color)
+                place(children, in: inner, depth: depth + 1)
             }
         }
-        place(model.items, in: CGRect(origin: .zero, size: size), depth: 0, branch: nil)
+        place(model.items, in: CGRect(origin: .zero, size: size), depth: 0)
         return result
     }
 
@@ -218,7 +219,7 @@ struct TreemapView: View {
             Canvas { context, _ in
                 for cell in cells {
                     context.fill(cellPath(cell.rect, depth: cell.depth),
-                                 with: .color(model.color(for: cell.item, branch: cell.branch, depth: cell.depth)))
+                                 with: .color(model.color(for: cell.item, depth: cell.depth)))
                     drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size), in: cell.rect)
                 }
                 // 選択の枠は、中身の上に描く
@@ -292,7 +293,7 @@ struct SunburstView: View {
             path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
             path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
             path.closeSubpath()
-            context.fill(path, with: .color(model.color(for: arc.item, branch: arc.branch, depth: arc.depth)))
+            context.fill(path, with: .color(model.color(for: arc.item, depth: arc.depth)))
             let selected = model.selection.contains(arc.item.id)
             context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)

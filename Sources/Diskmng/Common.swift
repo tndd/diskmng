@@ -19,6 +19,7 @@ enum Palette {
         return Color(.sRGB, red: channel(16), green: channel(8), blue: channel(0))
     }
 
+    static var branchCount: Int { branches.count }
     static func branch(_ index: Int, depth: Int) -> Color { tint(branches[index % branches.count], depth: depth) }
     static func rest(depth: Int) -> Color { tint(gray, depth: depth) }
 
