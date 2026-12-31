@@ -6,6 +6,15 @@ public struct BigFile: Sendable, Hashable {
     public var modified: Int64
 }
 
+/// ハードリンクされたファイル。同じ実体は木全体で1回だけ数えるので、他のファイルと分けて持つ
+public struct LinkedFile: Sendable, Hashable {
+    public var name: String
+    public var inode: UInt64
+    public var size: Int64
+    public var modified: Int64
+    public var recent: Bool
+}
+
 /// ディレクトリ1つ分の集計。ファイルは大きいものだけを保持し、残りは必要になった時に読む。
 /// 書き換えるのは走査中だけで、画面に渡した後は変更しない。
 public final class DirNode: @unchecked Sendable {
@@ -20,6 +29,14 @@ public final class DirNode: @unchecked Sendable {
     public var ownModified: Int64 = 0
     public var unreadable = false
     public var bigFiles: [BigFile] = []
+    /// ハードリンクでないファイルの inode。後からリンクが作られた時に、元のフォルダを探す
+    public var inodes: [UInt64] = []
+    /// ハードリンク。ownSize と ownRecent には含めない
+    public var links: [LinkedFile] = []
+    /// links のうち、このフォルダで数えることにしたもの(aggregate で決める)
+    public private(set) var countedLinks: [LinkedFile] = []
+    /// このフォルダ直下のファイルの合計
+    public var fileSize: Int64 { countedLinks.reduce(ownSize) { $0 + $1.size } }
 
     public var size: Int64 = 0
     public var files = 0
@@ -57,13 +74,19 @@ public final class DirNode: @unchecked Sendable {
 
     /// 子の合計を積み上げ直す
     public func aggregate() {
-        size = ownSize
+        var seen = Set<UInt64>()
+        aggregate(&seen)
+    }
+
+    private func aggregate(_ seen: inout Set<UInt64>) {
+        countedLinks = links.filter { seen.insert($0.inode).inserted }
+        size = fileSize
         files = ownFiles
-        recent = ownRecent
+        recent = countedLinks.reduce(ownRecent) { $0 + ($1.recent ? $1.size : 0) }
         modified = ownModified
         unreadableCount = unreadable ? 1 : 0
         for child in children {
-            child.aggregate()
+            child.aggregate(&seen)
             size += child.size
             files += child.files
             recent += child.recent
@@ -80,6 +103,9 @@ public final class DirNode: @unchecked Sendable {
         node.ownModified = ownModified
         node.unreadable = unreadable
         node.bigFiles = bigFiles
+        node.links = links
+        node.inodes = inodes
+        node.countedLinks = countedLinks
         node.size = size
         node.files = files
         node.recent = recent

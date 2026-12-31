@@ -10,17 +10,13 @@ struct DiskView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            modeBar
             breadcrumb
-            Divider()
             switch model.mode {
             case .treemap: TreemapView()
             case .sunburst: SunburstView()
             case .list: FileListView()
             }
         }
-        .focusable()
-        .focusEffectDisabled()
         .onKeyPress(.space) {
             guard let path = model.selection.first else { return .ignored }
             preview = URL(fileURLWithPath: path)
@@ -31,53 +27,51 @@ struct DiskView: View {
             InspectorView(preview: $preview).inspectorColumnWidth(min: 220, ideal: 260)
         }
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("表示", selection: $model.mode) {
+                    ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
             ToolbarItem {
                 Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }
             }
         }
     }
 
-    private var modeBar: some View {
-        @Bindable var model = model
-        return HStack {
-            Picker("表示", selection: $model.mode) {
-                ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            Spacer()
-            if model.mode != .list {
-                Picker("色分け", selection: $model.colorMode) {
-                    ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .fixedSize()
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-    }
-
     private var breadcrumb: some View {
+        @Bindable var model = model
         var chain: [DirNode] = []
         var node = model.current
         while let n = node {
             chain.insert(n, at: 0)
             node = n.parent
         }
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(chain, id: \.path) { node in
-                    if node.parent != nil { Image(systemName: "chevron.right").font(.caption2) }
-                    Button(node.parent == nil ? Paths.display(node.name) : node.name) { model.open(node) }
-                        .buttonStyle(.borderless)
+        return HStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(chain, id: \.path) { node in
+                        if node.parent != nil { Image(systemName: "chevron.right").font(.caption2) }
+                        Button(node.parent == nil ? Paths.display(node.name) : node.name) { model.open(node) }
+                            .buttonStyle(.borderless)
+                    }
                 }
-                Spacer()
-                Text(ByteFormat.string(model.current?.size ?? 0)).monospacedDigit().bold()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            Spacer()
+            if model.mode == .treemap {
+                Button("展開をすべて閉じる") { model.unfolded = [] }.disabled(model.unfolded.isEmpty)
+            }
+            if model.mode != .list {
+                Picker("色分け", selection: $model.colorMode) {
+                    ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .fixedSize()
+            }
+            Text(ByteFormat.string(model.current?.size ?? 0)).monospacedDigit().bold()
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }
 
@@ -95,13 +89,24 @@ struct ItemMenu: View {
 }
 
 extension AppModel {
-    func color(for item: Item, branch: Int) -> Color {
-        if item.kind == .rest { return .gray.opacity(0.45) }
+    /// 場所で色分けする時は、フォルダだけに色を付け、ファイルはグレーにする
+    func color(for item: Item, depth: Int) -> Color {
+        if item.kind == .rest { return Palette.rest(depth: depth) }
         switch colorMode {
-        case .branch: return Palette.branch(branch)
-        case .safety: return Palette.safety(verdict(item.path).level).opacity(0.8)
-        case .growth: return Palette.growth(report.perDay(item.path))
+        case .branch:
+            return item.kind == .folder ? Palette.branch(colorIndex(item.path), depth: depth)
+                : Palette.rest(depth: depth)
+        case .safety: return Palette.safetyFill(verdict(item.path).level, depth: depth)
+        case .growth: return Palette.growthFill(report.perDay(item.path), depth: depth)
         }
+    }
+
+    /// 図を読み上げる時の説明
+    func spoken(_ item: Item) -> String {
+        var text = "\(item.name)、\(ByteFormat.string(item.size))"
+        if item.kind == .folder { text += "、フォルダ" }
+        if item.kind != .rest { text += "、\(verdict(item.path).level.rawValue)" }
+        return text
     }
 
     /// 図でのクリック。フォルダはダブルクリックで中に入る
@@ -110,14 +115,59 @@ extension AppModel {
     }
 }
 
+/// 図を矢印キーでたどる。↑↓ は前後、← は親、→ は子、return はフォルダに入る
+struct DiagramKeys: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @FocusState private var focused: Bool
+    let items: [(id: String, depth: Int)]
+    /// ← と → で展開を切り替える図だけが指定する。切り替えた場合は true
+    var toggle: (Bool) -> Bool = { _ in false }
+
+    private func move(_ direction: DiagramNavigation.Move) -> KeyPress.Result {
+        if let id = DiagramNavigation.move(direction, from: model.selection.first, in: items) {
+            model.selection = [id]
+        }
+        return .handled
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onAppear { focused = true }
+            .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .onKeyPress(.upArrow) { move(.previous) }
+            .onKeyPress(.downArrow) { move(.next) }
+            .onKeyPress(.leftArrow) { toggle(false) ? .handled : move(.parent) }
+            .onKeyPress(.rightArrow) { toggle(true) ? .handled : move(.child) }
+            .onKeyPress(.return) {
+                guard let path = model.selection.first else { return .ignored }
+                model.activate(path)
+                return .handled
+            }
+    }
+}
+
 struct TreemapView: View {
     @Environment(AppModel.self) private var model
     @State private var hovered: String?
 
+    /// キーボードでの展開と折りたたみ
+    private func toggle(_ open: Bool, cells: [Cell]) -> Bool {
+        guard let cell = cells.first(where: { model.selection.contains($0.item.id) }), cell.item.node != nil
+        else { return false }
+        if open {
+            guard !cell.open, fits(cell.rect) else { return false }
+            model.unfolded.insert(cell.item.id)
+            return true
+        }
+        return model.unfolded.remove(cell.item.id) != nil
+    }
+
     private struct Cell {
         var item: Item
         var rect: CGRect
-        var branch: Int
         var depth: Int
         var open: Bool
     }
@@ -128,25 +178,24 @@ struct TreemapView: View {
     /// 一番上の階層は大きければ自動で、それより下はクリックしたものを展開する
     private func cells(in size: CGSize) -> [Cell] {
         var result: [Cell] = []
-        func place(_ items: [Item], in area: CGRect, depth: Int, branch: Int?) {
+        func place(_ items: [Item], in area: CGRect, depth: Int) {
             let shown = Array(items.prefix(depth == 0 ? 200 : 80))
             let rects = Treemap.layout(shown.map { Double($0.size) }, in: area)
-            for (index, (item, rect)) in zip(shown, rects).enumerated() where rect.width > 3 && rect.height > 3 {
+            for (item, rect) in zip(shown, rects) where rect.width > 3 && rect.height > 3 {
                 let asked = model.unfolded.contains(item.id)
                 let automatic = depth == 0 && rect.width > 70 && rect.height > 60
                 let open = item.node != nil && fits(rect) && (asked || automatic)
-                let color = branch ?? index
-                result.append(Cell(item: item, rect: rect, branch: color, depth: depth, open: open))
+                result.append(Cell(item: item, rect: rect, depth: depth, open: open))
                 guard open, let node = item.node else { continue }
                 // 上の帯は名前を出し、クリックで閉じる場所にする
                 let header: CGFloat = rect.height > 80 ? 36 : 20
-                let inner = CGRect(x: rect.minX + 3, y: rect.minY + header,
-                                   width: rect.width - 6, height: rect.height - header - 3)
+                let inner = CGRect(x: rect.minX + 4, y: rect.minY + header,
+                                   width: rect.width - 8, height: rect.height - header - 4)
                 let children = asked ? model.contents(of: node) : Items.children(of: node, listFiles: false)
-                place(children, in: inner, depth: depth + 1, branch: color)
+                place(children, in: inner, depth: depth + 1)
             }
         }
-        place(model.items, in: CGRect(origin: .zero, size: size), depth: 0, branch: nil)
+        place(model.items, in: CGRect(origin: .zero, size: size), depth: 0)
         return result
     }
 
@@ -169,21 +218,25 @@ struct TreemapView: View {
             let cells = cells(in: geometry.size)
             Canvas { context, _ in
                 for cell in cells {
-                    let path = Path(roundedRect: cell.rect.insetBy(dx: 1, dy: 1), cornerRadius: 3)
-                    context.fill(path, with: .color(model.color(for: cell.item, branch: cell.branch)))
-                    if cell.depth > 0 {
-                        context.fill(path, with: .color(.black.opacity(min(0.4, 0.14 * Double(cell.depth)))))
-                        context.stroke(path, with: .color(.white.opacity(0.2)), lineWidth: 0.5)
-                    }
+                    context.fill(cellPath(cell.rect, depth: cell.depth),
+                                 with: .color(model.color(for: cell.item, depth: cell.depth)))
                     drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size), in: cell.rect)
                 }
                 // 選択の枠は、中身の上に描く
                 for cell in cells {
-                    let path = Path(roundedRect: cell.rect.insetBy(dx: 1, dy: 1), cornerRadius: 3)
+                    let path = cellPath(cell.rect, depth: cell.depth)
                     if model.selection.contains(cell.item.id) {
                         context.stroke(path, with: .color(.primary), lineWidth: 3)
                     } else if hovered == cell.item.id {
-                        context.stroke(path, with: .color(.white), lineWidth: 1.5)
+                        context.stroke(path, with: .color(.primary.opacity(0.5)), lineWidth: 1.5)
+                    }
+                }
+            }
+            .accessibilityChildren {
+                ForEach(cells, id: \.item.id) { cell in
+                    Button(model.spoken(cell.item)) {
+                        model.selection = [cell.item.id]
+                        if cell.item.node != nil { model.activate(cell.item.id) }
                     }
                 }
             }
@@ -196,10 +249,11 @@ struct TreemapView: View {
             .onTapGesture(count: 2) { if let hovered { model.activate(hovered) } }
             .simultaneousGesture(SpatialTapGesture().onEnded { click(at: $0.location, cells: cells) })
             .contextMenu { ItemMenu(paths: hovered.map { [$0] } ?? []) }
+            .modifier(DiagramKeys(items: cells.map { ($0.item.id, $0.depth) }) { toggle($0, cells: cells) })
         }
-        .padding(8)
+        .padding([.horizontal, .bottom], 10)
         .help("クリックで中身を展開、ダブルクリックでそのフォルダへ移動")
-        .accessibilityLabel("ツリーマップの図。詳しい操作はリスト表示を使ってください")
+        .accessibilityLabel("ツリーマップの図")
     }
 }
 
@@ -229,31 +283,46 @@ struct SunburstView: View {
         }
     }
 
+    private func draw(_ context: GraphicsContext, size: CGSize, arcs: [Arc]) {
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let radius = min(size.width, size.height) / 2 - 8
+        for arc in arcs {
+            let (inner, outer) = radii(arc, radius: radius)
+            let start = Angle.degrees(arc.start * 360 - 90), end = Angle.degrees(arc.end * 360 - 90)
+            var path = Path()
+            path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
+            path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
+            path.closeSubpath()
+            context.fill(path, with: .color(model.color(for: arc.item, depth: arc.depth)))
+            let selected = model.selection.contains(arc.item.id)
+            context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
+                           lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
+        }
+        // 名前は、入る大きさの扇形にだけ出す
+        for arc in arcs {
+            let (inner, outer) = radii(arc, radius: radius)
+            let middle = (inner + outer) / 2
+            let length = (arc.end - arc.start) * 2 * .pi * middle
+            guard length > 46, outer - inner > 18 else { continue }
+            let angle = (arc.start + arc.end) * .pi
+            let room = Int(min(length, (outer - inner) * 1.6) / 6.5)
+            guard room >= 4 else { continue }
+            var name: String = arc.item.name
+            if name.count > room { name = String(name.prefix(room - 1)) + "…" }
+            context.draw(Text(name).font(.caption2).foregroundStyle(Palette.ink),
+                         at: CGPoint(x: center.x + sin(angle) * middle, y: center.y - cos(angle) * middle))
+        }
+        let focus = arcs.first { $0.item.id == hovered }?.item
+        context.draw(Text(focus?.name ?? model.current?.name.split(separator: "/").last.map(String.init) ?? "/")
+            .font(.headline), at: CGPoint(x: center.x, y: center.y - 10))
+        context.draw(Text(ByteFormat.string(focus?.size ?? model.current?.size ?? 0))
+            .font(.title3).monospacedDigit(), at: CGPoint(x: center.x, y: center.y + 12))
+    }
+
     var body: some View {
         let arcs = model.current.map { Sunburst.layout($0, depth: Self.depth) } ?? []
         GeometryReader { geometry in
-            Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let radius = min(size.width, size.height) / 2 - 8
-                for arc in arcs {
-                    let (inner, outer) = radii(arc, radius: radius)
-                    let start = Angle.degrees(arc.start * 360 - 90), end = Angle.degrees(arc.end * 360 - 90)
-                    var path = Path()
-                    path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
-                    path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
-                    path.closeSubpath()
-                    let fade = 1 - Double(arc.depth) * 0.14
-                    context.fill(path, with: .color(model.color(for: arc.item, branch: arc.branch).opacity(fade)))
-                    let selected = model.selection.contains(arc.item.id)
-                    context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
-                                   lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
-                }
-                let focus = arcs.first { $0.item.id == hovered }?.item
-                context.draw(Text(focus?.name ?? model.current?.name.split(separator: "/").last.map(String.init) ?? "/")
-                    .font(.headline), at: CGPoint(x: center.x, y: center.y - 10))
-                context.draw(Text(ByteFormat.string(focus?.size ?? model.current?.size ?? 0))
-                    .font(.title3).monospacedDigit(), at: CGPoint(x: center.x, y: center.y + 12))
-            }
+            Canvas { context, size in draw(context, size: size, arcs: arcs) }
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
                     hovered = hit(point, arcs: arcs, size: geometry.size)?.item.id
@@ -273,8 +342,17 @@ struct SunburstView: View {
                 }
             })
             .contextMenu { ItemMenu(paths: hovered.map { [$0] } ?? []) }
+            .accessibilityChildren {
+                ForEach(arcs, id: \.item.id) { arc in
+                    Button(model.spoken(arc.item)) {
+                        model.selection = [arc.item.id]
+                        if arc.item.node != nil { model.activate(arc.item.id) }
+                    }
+                }
+            }
+            .modifier(DiagramKeys(items: arcs.map { ($0.item.id, $0.depth) }))
         }
-        .accessibilityLabel("サンバースト図。詳しい操作はリスト表示を使ってください")
+        .accessibilityLabel("サンバースト図")
     }
 }
 

@@ -16,6 +16,9 @@ struct FileListView: View {
         var safetyName: String { safety.rawValue }
     }
 
+    /// 1つのフォルダで表に出す行の上限。超えた分は大きい順の残りをまとめる
+    private static let limit = 1000
+
     @Environment(AppModel.self) private var model
     @State private var order = [KeyPathComparator(\Row.size, order: .reverse)]
     @SceneStorage("listColumns") private var columns: TableColumnCustomization<Row>
@@ -23,7 +26,14 @@ struct FileListView: View {
     private var rows: [Row] {
         var result: [Row] = []
         func add(_ items: [Item], depth: Int, total: Int64) {
-            let level = items.map { item in
+            var shown = Array(items.prefix(Self.limit))
+            if items.count > Self.limit, let first = items.first {
+                let rest = items.dropFirst(Self.limit)
+                let folder = (first.path as NSString).deletingLastPathComponent
+                shown.append(Item(id: folder + "/\u{0}more", path: folder, name: "ほか \(rest.count.formatted())項目",
+                                  size: rest.reduce(0) { $0 + $1.size }, modified: 0, kind: .rest))
+            }
+            let level = shown.map { item in
                 Row(item: item, depth: depth, share: total > 0 ? Double(item.size) / Double(total) : 0,
                     rate: model.report.perDay(item.path) ?? 0,
                     safety: model.verdict(item.path).level)
@@ -31,7 +41,7 @@ struct FileListView: View {
             for row in level {
                 result.append(row)
                 if let node = row.item.node, model.expanded.contains(row.id) {
-                    add(Items.children(of: node, listFiles: true), depth: depth + 1, total: node.size)
+                    add(model.contents(of: node), depth: depth + 1, total: node.size)
                 }
             }
         }

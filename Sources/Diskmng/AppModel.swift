@@ -4,7 +4,7 @@ import Observation
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "概要", disk = "ディスク", growth = "増加", developer = "開発者向け", apps = "アプリ"
+    case overview = "概要", disk = "ディスク", apps = "アプリ", growth = "増加", developer = "開発者向け"
     var id: String { rawValue }
     var symbol: String {
         switch self {
@@ -90,6 +90,12 @@ final class AppModel {
     private(set) var cart: [CartItem] = []
     private(set) var reclaimable: Int64?
     var message: String?
+    /// 中身が変わっていたので止めた項目。確認が取れたら削除する
+    var changed: (items: [CartItem], permanently: Bool)?
+    @ObservationIgnored private var verdicts: [String: Verdict] = [:]
+    /// フォルダごとに固定した色の番号。次に起動しても変えない
+    @ObservationIgnored private var folderColors =
+        UserDefaults.standard.dictionary(forKey: AppModel.colorsKey) as? [String: Int] ?? [:]
 
     let rules = SafetyRules()
     let store: Store?
@@ -144,6 +150,7 @@ final class AppModel {
         expanded = []
         unfolded = []
         listed = [:]
+        verdicts = [:]
         cart = []
         report = GrowthReport()
         isScanning = true
@@ -220,13 +227,52 @@ final class AppModel {
         var path = current?.path
         tree = newTree
         listed = [:]
+        verdicts = [:]
         volume = VolumeInfo(path: newTree.path)
+        assignColors(newTree)
         var node: DirNode?
         while node == nil, let candidate = path, candidate.count > newTree.path.count {
             node = newTree.node(at: candidate)
             path = (candidate as NSString).deletingLastPathComponent
         }
         open(node ?? newTree, keepSelection: true)
+    }
+
+    // MARK: - 色
+
+    /// 色の並びを変えた場合は名前も変えて、割り当て直す
+    private static let colorsKey = "folderColors.2"
+
+    private func anchor(_ path: String) -> String {
+        FolderColors.anchor(of: Paths.display(path), root: Paths.display(tree?.path ?? root ?? "/"),
+                            home: rules.home)
+    }
+
+    private func assign(_ anchors: [String]) {
+        let before = folderColors.count
+        FolderColors.assign(anchors, to: &folderColors, count: Palette.branchCount)
+        if folderColors.count != before { defaults.set(folderColors, forKey: Self.colorsKey) }
+    }
+
+    /// 大きい順に色を決めておく。どちらの図を先に開いても同じ色になる
+    private func assignColors(_ tree: DirNode) {
+        var folders = [tree]
+        if let home = tree.node(at: tree.path == Paths.dataVolume ? Paths.dataVolume + rules.home : rules.home),
+           home !== tree {
+            folders.append(home)
+        }
+        for folder in folders {
+            var seen = Set<String>()
+            assign(folder.children.sorted { $0.size > $1.size }.map { anchor($0.path) }
+                .filter { seen.insert($0).inserted })
+        }
+    }
+
+    /// フォルダの色の番号
+    func colorIndex(_ path: String) -> Int {
+        let key = anchor(path)
+        if folderColors[key] == nil { assign([key]) }
+        return folderColors[key] ?? 0
     }
 
     // MARK: - 移動と選択
@@ -279,26 +325,43 @@ final class AppModel {
                     size: Int64(st.st_blocks) * 512, modified: Int64(st.st_mtimespec.tv_sec), kind: .file)
     }
 
-    func verdict(_ path: String) -> Verdict { rules.verdict(for: Paths.display(path)) }
+    func verdict(_ path: String) -> Verdict {
+        if let cached = verdicts[path] { return cached }
+        let verdict = rules.verdict(for: Paths.display(path))
+        verdicts[path] = verdict
+        return verdict
+    }
 
     // MARK: - 回収かごと削除
 
     func addSelectionToCart() { add(paths: selection.sorted()) }
 
     func add(paths: [String]) {
+        for entry in cartItems(paths.filter { path in
+            !cart.contains { path == $0.path || path.hasPrefix($0.path + "/") }
+        }) {
+            cart.removeAll { $0.path.hasPrefix(entry.path + "/") }
+            cart.append(entry)
+        }
+        estimate()
+    }
+
+    /// 削除の対象にできるものだけを返し、できないものは理由を知らせる
+    func cartItems(_ paths: [String]) -> [CartItem] {
+        var result: [CartItem] = []
         var refused: [String] = []
         for path in paths {
-            guard let item = item(at: path), item.kind != .rest,
-                  !cart.contains(where: { path == $0.path || path.hasPrefix($0.path + "/") }) else { continue }
+            guard let item = item(at: path), item.kind != .rest else { continue }
             if let reason = trash.refusal(path) {
                 refused.append("\(item.name): \(reason)")
-            } else if let entry = CartItem(path: path, size: item.size) {
-                cart.removeAll { $0.path.hasPrefix(path + "/") }
-                cart.append(entry)
+                continue
             }
+            // 作り直されるものは使うたびに中身が変わるので、変化を確かめない
+            let expected = verdict(path).level == .regenerable ? nil : item.node.map(Contents.init)
+            if let entry = CartItem(path: path, size: item.size, expected: expected) { result.append(entry) }
         }
-        if !refused.isEmpty { message = "かごに入れられません\n" + refused.prefix(5).joined(separator: "\n") }
-        estimate()
+        if !refused.isEmpty { message = "削除できません\n" + refused.prefix(5).joined(separator: "\n") }
+        return result
     }
 
     func removeFromCart(_ path: String) {
@@ -336,8 +399,24 @@ final class AppModel {
             lines.append("ゴミ箱を空にするまで、空き容量は増えません")
         }
         lines += result.failed.prefix(5).map { "\($0.item.path): \($0.reason)" }
-        message = lines.joined(separator: "\n")
+        lines += result.runningAgents.map { "ジョブ \($0) は停止できませんでした" }
+        if result.changed.isEmpty {
+            message = lines.joined(separator: "\n")
+        } else {
+            changed = (result.changed, permanently)
+        }
         refresh()
+    }
+
+    func removeChanged() async {
+        guard let changed else { return }
+        self.changed = nil
+        let items = changed.items.map { item in
+            var item = item
+            item.expected = nil
+            return item
+        }
+        await remove(items, permanently: changed.permanently)
     }
 
     func showInFinder(_ paths: [String]) {

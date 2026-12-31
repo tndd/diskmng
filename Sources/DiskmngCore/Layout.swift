@@ -39,11 +39,13 @@ public enum Items {
                      modified: $0.modified, kind: .file)
             }
         } else {
-            files = node.bigFiles.map {
+            let big = node.bigFiles + node.countedLinks.filter { $0.size >= 50_000_000 }
+                .map { BigFile(name: $0.name, size: $0.size, modified: $0.modified) }
+            files = big.map {
                 Item(id: base + $0.name, path: base + $0.name, name: $0.name, size: $0.size,
                      modified: $0.modified, kind: .file)
             }
-            let rest = node.ownSize - node.bigFiles.reduce(0) { $0 + $1.size }
+            let rest = node.fileSize - big.reduce(0) { $0 + $1.size }
             if rest > 0 {
                 files.append(Item(id: base + "\u{0}rest", path: node.path, name: "その他のファイル",
                                   size: rest, modified: node.ownModified, kind: .rest))
@@ -107,8 +109,6 @@ public struct Arc: Sendable {
     /// 0…1 の割合で表した開始と終了
     public var start: Double
     public var end: Double
-    /// 最上位の何番目の枝か(色分けに使う)
-    public var branch: Int
 }
 
 public enum Sunburst {
@@ -116,20 +116,19 @@ public enum Sunburst {
         var result: [Arc] = []
         let total = Double(node.size)
         guard total > 0 else { return result }
-        func add(_ node: DirNode, depth: Int, start: Double, branch: Int?) {
+        func add(_ node: DirNode, depth: Int, start: Double) {
             var position = start
-            for (index, item) in Items.children(of: node, listFiles: false).enumerated() {
+            for item in Items.children(of: node, listFiles: false) {
                 let share = Double(item.size) / total
                 if share < minimum { continue }
-                let color = branch ?? index
-                result.append(Arc(item: item, depth: depth, start: position, end: position + share, branch: color))
+                result.append(Arc(item: item, depth: depth, start: position, end: position + share))
                 if let child = item.node, depth + 1 < maximum {
-                    add(child, depth: depth + 1, start: position, branch: color)
+                    add(child, depth: depth + 1, start: position)
                 }
                 position += share
             }
         }
-        add(node, depth: 0, start: 0, branch: nil)
+        add(node, depth: 0, start: 0)
         return result
     }
 }

@@ -129,6 +129,8 @@ public final class DiskScanner: @unchecked Sendable {
         node.ownRecent = 0
         node.ownModified = 0
         node.bigFiles = []
+        node.links = []
+        node.inodes = []
         node.children = []
         guard let entries = Listing.entries(at: node.path, device: device) else {
             // 別ボリュームは対象外。権限などで読めない場所だけを未計測にする
@@ -139,6 +141,7 @@ public final class DiskScanner: @unchecked Sendable {
         node.unreadable = false
 
         var descend: [DirNode] = []
+        var linkedSize: Int64 = 0
         for entry in entries {
             if entry.isDirectory {
                 // 未ダウンロードのフォルダには入らない(取得が走るため)
@@ -148,16 +151,22 @@ public final class DiskScanner: @unchecked Sendable {
                 descend.append(child)
                 continue
             }
-            var size = entry.allocatedSize
-            if entry.linkCount > 1 {
-                lock.lock()
-                if !links.insert(entry.inode).inserted { size = 0 }
-                lock.unlock()
-            }
-            node.ownSize += size
+            let size = entry.allocatedSize
             node.ownFiles += 1
             node.ownModified = max(node.ownModified, entry.modified)
-            if now - entry.created < options.recentWindow { node.ownRecent += size }
+            let recent = now - entry.created < options.recentWindow
+            if entry.linkCount > 1 {
+                node.links.append(LinkedFile(name: entry.name, inode: entry.inode, size: size,
+                                             modified: entry.modified, recent: recent))
+                // 途中経過の合計も、同じ実体は1回だけ数える
+                lock.lock()
+                if links.insert(entry.inode).inserted { linkedSize += size }
+                lock.unlock()
+                continue
+            }
+            node.inodes.append(entry.inode)
+            node.ownSize += size
+            if recent { node.ownRecent += size }
             if size >= options.bigFileThreshold {
                 node.bigFiles.append(BigFile(name: entry.name, size: size, modified: entry.modified))
             }
@@ -165,8 +174,8 @@ public final class DiskScanner: @unchecked Sendable {
 
         lock.lock()
         totalFiles += node.ownFiles
-        totalSize += node.ownSize
-        if let bucket { buckets[bucket].size += node.ownSize }
+        totalSize += node.ownSize + linkedSize
+        if let bucket { buckets[bucket].size += node.ownSize + linkedSize }
         lock.unlock()
         return descend
     }

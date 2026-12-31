@@ -29,5 +29,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP"
+# 固定の証明書で署名すると、ビルドし直しても macOS の許可が引き継がれる。なければアドホック署名
+IDENTITY="${DISKMNG_SIGN_IDENTITY:-MenuDrawer Local Signing}"
+if ! security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""; then
+  IDENTITY=-
+fi
+codesign --force --sign "$IDENTITY" "$APP"
 echo "$APP"

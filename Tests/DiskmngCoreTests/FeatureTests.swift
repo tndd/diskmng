@@ -104,3 +104,116 @@ let fakeRules = SafetyRules(home: "/Users/x", exists: { $0 == "/Users/x/p/packag
         #expect(bounds.insetBy(dx: -0.001, dy: -0.001).contains(rect))
     }
 }
+
+@Test func storeStaysWithinLimit() throws {
+    let box = try Sandbox()
+    let data = try Sandbox()
+    let store = try Store(directory: data.url)
+    for index in 0..<50 { try box.file("folder\(index)/a", bytes: 10_000_000 / 1000) }
+    let tree = scan(box.path)
+    // 履歴が増えるように、大きさを変えながら何度も保存する
+    for round in 0..<30 {
+        for child in tree.children { child.ownSize = Int64(20_000_000 + round * 2_000_000) }
+        tree.aggregate()
+        try store.save(tree, snapshot: Snapshot(root: box.path, time: Date(), uuid: "u", eventID: 1,
+                                                used: 0, fullScanTime: Date()))
+    }
+    let before = try store.usedBytes()
+    store.sizeLimit = before / 2
+    try store.thin(root: box.path)
+    #expect(try store.usedBytes() <= before / 2)
+    #expect(try !store.snapshots(root: box.path).isEmpty)
+    #expect(try store.sizes(root: box.path, at: nil)[box.path] == tree.size, "最新の値は読める")
+}
+
+@Test func trashStopsWhenFolderChanged() throws {
+    let box = try Sandbox()
+    try box.file("junk/a", bytes: 10_000)
+    let trash = Trash(rules: SafetyRules(home: box.path), store: nil)
+    let node = scan(box.path + "/junk")
+    var item = try #require(CartItem(path: box.path + "/junk", size: node.size, expected: Contents(node)))
+    #expect(Contents.read(item.path) == Contents(node))
+
+    try box.file("junk/deeper/new", bytes: 10)
+    let stopped = trash.remove([item], permanently: true)
+    #expect(stopped.removed.isEmpty)
+    #expect(stopped.changed == [item])
+    #expect(FileManager.default.fileExists(atPath: box.path + "/junk/a"))
+
+    item.expected = nil
+    #expect(trash.remove([item], permanently: true).removed.count == 1)
+}
+
+/// 実際の launchd を使う。ログインしていない環境では確認できないので飛ばす
+@Test(.enabled(if: LaunchAgents.launchctl("print", "gui/\(getuid())")))
+func removingAgentStopsJob() throws {
+    let box = try Sandbox()
+    let label = "io.github.tndd.diskmng.test.\(UUID().uuidString)"
+    let path = box.path + "/LaunchAgents/\(label).plist"
+    try FileManager.default.createDirectory(atPath: box.path + "/LaunchAgents", withIntermediateDirectories: true)
+    let plist: NSDictionary = ["Label": label, "ProgramArguments": ["/bin/sleep", "60"], "RunAtLoad": true]
+    try plist.write(to: URL(fileURLWithPath: path))
+    let domain = "gui/\(getuid())"
+    try #require(LaunchAgents.launchctl("bootstrap", domain, path))
+    defer { _ = LaunchAgents.launchctl("bootout", "\(domain)/\(label)") }
+
+    let item = try #require(CartItem(path: path, size: 1))
+    let result = Trash(rules: SafetyRules(home: box.path), store: nil).remove([item], permanently: true)
+    #expect(result.removed.count == 1)
+    #expect(result.runningAgents.isEmpty)
+    #expect(!LaunchAgents.launchctl("print", "\(domain)/\(label)"))
+}
+
+@Test func cleanupCandidates() throws {
+    let box = try Sandbox()
+    for path in ["Library/Caches/com.example.a/x", "Library/Caches/com.apple.b/x", "Downloads/old.zip",
+                 "Downloads/new.zip", "p/node_modules/x", "Library/Developer/Xcode/DerivedData/x"] {
+        try box.file(path, bytes: 10_000)
+    }
+    try box.file("p/package.json", bytes: 10)
+    let old = Date(timeIntervalSinceNow: -400 * 86_400)
+    for path in ["Downloads/old.zip", "p/package.json"] {
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: box.path + "/" + path)
+    }
+    let found = Cleanup.candidates(scan(box.path), rules: SafetyRules(home: box.path), minimum: 1)
+    func names(_ id: String) -> [String] {
+        found.first { $0.id == id }?.paths.map { ($0 as NSString).lastPathComponent } ?? []
+    }
+    #expect(names("caches") == ["com.example.a"])
+    #expect(names("downloads") == ["old.zip"])
+    #expect(names("stale:node_modules") == ["node_modules"])
+    #expect(found.contains { $0.title == "Xcode の DerivedData" && $0.level == .regenerable })
+}
+
+@Test func diagramNavigation() {
+    let items: [(id: String, depth: Int)] = [("a", 0), ("a1", 1), ("a2", 1), ("b", 0), ("b1", 1)]
+    func move(_ move: DiagramNavigation.Move, _ from: String?) -> String? {
+        DiagramNavigation.move(move, from: from, in: items)
+    }
+    #expect(move(.next, nil) == "a")
+    #expect(move(.next, "a") == "b")
+    #expect(move(.child, "a") == "a1")
+    #expect(move(.next, "a1") == "a2")
+    #expect(move(.next, "a2") == nil, "別の親の子へは移らない")
+    #expect(move(.previous, "b1") == nil)
+    #expect(move(.parent, "a2") == "a")
+    #expect(move(.child, "b1") == nil)
+}
+
+@Test func folderColorsStayFixed() {
+    func anchor(_ path: String, root: String) -> String {
+        FolderColors.anchor(of: path, root: root, home: "/Users/x")
+    }
+    #expect(anchor("/Users/x/Library/Caches/a", root: "/Users/x") == "/Users/x/Library")
+    #expect(anchor("/Users/x/Library/Caches/a", root: "/") == "/Users/x/Library", "対象が変わっても同じ")
+    #expect(anchor("/Users/x", root: "/") == "/Users")
+    #expect(anchor("/Applications/a.app", root: "/") == "/Applications")
+    #expect(anchor("/Users/x/repo/dev/a", root: "/Users/x/repo") == "/Users/x/repo/dev")
+
+    var colors: [String: Int] = [:]
+    FolderColors.assign(["a", "b", "c"], to: &colors, count: 6)
+    #expect(colors == ["a": 0, "b": 1, "c": 2])
+    // 大きさの順位が入れ替わり、新しいフォルダが増えても、決まった色は変わらない
+    FolderColors.assign(["d", "c", "a", "b"], to: &colors, count: 6)
+    #expect(colors == ["a": 0, "b": 1, "c": 2, "d": 3])
+}
