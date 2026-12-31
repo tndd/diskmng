@@ -16,7 +16,7 @@ formatter.countStyle = .file
 switch arguments[1] {
 case "scan":
     Listing.disableMaterialization()
-    guard let scanner = Scanner(root: root) else { exit(1) }
+    guard let scanner = DiskScanner(root: root) else { exit(1) }
     let tree = DirNode(name: root)
     let start = Date()
     scanner.scan(tree)

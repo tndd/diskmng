@@ -31,7 +31,7 @@ public struct ScanOptions: Sendable {
     }
 }
 
-public final class Scanner: @unchecked Sendable {
+public final class DiskScanner: @unchecked Sendable {
     private let options: ScanOptions
     private let device: Int32
     private let now = Int64(Date().timeIntervalSince1970)

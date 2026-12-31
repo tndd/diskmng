@@ -25,9 +25,9 @@ public struct Engine: Sendable {
 
     /// 呼び出したスレッドで走査する。取り消された場合は nil
     public func refresh(root: String, previous: DirNode?, forceFull: Bool = false,
-                        onScanner: (Scanner) -> Void = { _ in }) throws -> RefreshResult? {
+                        onScanner: (DiskScanner) -> Void = { _ in }) throws -> RefreshResult? {
         let start = Date()
-        guard let volume = VolumeInfo(path: root), let scanner = Scanner(root: root) else {
+        guard let volume = VolumeInfo(path: root), let scanner = DiskScanner(root: root) else {
             throw StoreError(description: "対象を開けません: \(root)")
         }
         onScanner(scanner)
@@ -62,7 +62,7 @@ public struct Engine: Sendable {
     }
 
     /// 変化したフォルダだけを読み直す。読み直した数を返す
-    func apply(_ changes: [Changes.Change], to tree: DirNode, scanner: Scanner) -> Int {
+    func apply(_ changes: [Changes.Change], to tree: DirNode, scanner: DiskScanner) -> Int {
         var targets: [String: Bool] = [:]
         for change in changes {
             targets[change.path] = (targets[change.path] ?? false) || change.recursive

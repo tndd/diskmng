@@ -11,6 +11,17 @@ public struct Item: Sendable, Identifiable {
     public var modified: Int64
     public var kind: Kind
     public var node: DirNode?
+
+    public init(id: String, path: String, name: String, size: Int64, modified: Int64, kind: Kind,
+                node: DirNode? = nil) {
+        self.id = id
+        self.path = path
+        self.name = name
+        self.size = size
+        self.modified = modified
+        self.kind = kind
+        self.node = node
+    }
 }
 
 public enum Items {

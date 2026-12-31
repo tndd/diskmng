@@ -45,7 +45,7 @@ public struct AppCatalog: Sendable {
     public static func folderSize(_ path: String) -> Int64 {
         var st = stat()
         guard lstat(path, &st) == 0 else { return 0 }
-        guard st.st_mode & S_IFMT == S_IFDIR, let scanner = Scanner(root: path, options: ScanOptions(threads: 4))
+        guard st.st_mode & S_IFMT == S_IFDIR, let scanner = DiskScanner(root: path, options: ScanOptions(threads: 4))
         else { return Int64(st.st_blocks) * 512 }
         let node = DirNode(name: path)
         scanner.scan(node)

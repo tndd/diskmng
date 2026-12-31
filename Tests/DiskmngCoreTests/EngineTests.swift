@@ -27,7 +27,7 @@ struct Sandbox: ~Copyable {
 
 func scan(_ path: String) -> DirNode {
     let tree = DirNode(name: path)
-    Scanner(root: path)!.scan(tree)
+    DiskScanner(root: path)!.scan(tree)
     return tree
 }
 
