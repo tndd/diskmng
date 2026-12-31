@@ -11,10 +11,11 @@ struct RootView: View {
                 get: { model.section == .developer ? nil : model.section },
                 set: { if let section = $0 { model.section = section } })
             ) { section in
-                Label(section.rawValue, systemImage: section.symbol).tag(section)
+                SidebarLabel(section: section).tag(section)
             }
+            .environment(\.sidebarRowSize, .large)
             .safeAreaInset(edge: .bottom, spacing: 0) { developerRow }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 190)
+            .navigationSplitViewColumnWidth(min: 160, ideal: 220)
         } detail: {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -65,7 +66,7 @@ struct RootView: View {
         Button {
             model.section = .developer
         } label: {
-            Label(Section.developer.rawValue, systemImage: Section.developer.symbol)
+            SidebarLabel(section: .developer)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
@@ -121,6 +122,34 @@ struct RootView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+}
+
+/// システム設定のような、色の付いた角丸のアイコンと大きめの文字
+struct SidebarLabel: View {
+    let section: Section
+
+    private var color: Color {
+        switch section {
+        case .overview: .blue
+        case .disk: .gray
+        case .growth: .green
+        case .apps: .indigo
+        case .developer: .orange
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: section.symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .accessibilityHidden(true)
+            Text(section.rawValue).font(.system(size: 15))
+        }
+        .padding(.vertical, 3)
     }
 }
 

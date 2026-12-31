@@ -91,11 +91,10 @@ struct ItemMenu: View {
 extension AppModel {
     func color(for item: Item, branch: Int, depth: Int) -> Color {
         if item.kind == .rest { return Palette.rest(depth: depth) }
-        let opacity = [0.55, 0.38, 0.24][min(depth, 2)]
         switch colorMode {
         case .branch: return Palette.branch(branch, depth: depth)
-        case .safety: return Palette.safety(verdict(item.path).level).opacity(opacity)
-        case .growth: return Palette.growth(report.perDay(item.path)).opacity(opacity)
+        case .safety: return Palette.safetyFill(verdict(item.path).level, depth: depth)
+        case .growth: return Palette.growthFill(report.perDay(item.path), depth: depth)
         }
     }
 
@@ -226,9 +225,9 @@ struct TreemapView: View {
                 for cell in cells {
                     let path = cellPath(cell.rect, depth: cell.depth)
                     if model.selection.contains(cell.item.id) {
-                        context.stroke(path, with: .color(.primary), lineWidth: 3)
+                        context.stroke(path, with: .color(Palette.ink), lineWidth: 3)
                     } else if hovered == cell.item.id {
-                        context.stroke(path, with: .color(.primary.opacity(0.5)), lineWidth: 1.5)
+                        context.stroke(path, with: .color(.black.opacity(0.45)), lineWidth: 1.5)
                     }
                 }
             }
@@ -295,7 +294,7 @@ struct SunburstView: View {
             path.closeSubpath()
             context.fill(path, with: .color(model.color(for: arc.item, branch: arc.branch, depth: arc.depth)))
             let selected = model.selection.contains(arc.item.id)
-            context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
+            context.stroke(path, with: .color(selected ? Palette.ink : Color(nsColor: .windowBackgroundColor)),
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
         }
         // 名前は、入る大きさの扇形にだけ出す
@@ -309,7 +308,7 @@ struct SunburstView: View {
             guard room >= 4 else { continue }
             var name: String = arc.item.name
             if name.count > room { name = String(name.prefix(room - 1)) + "…" }
-            context.draw(Text(name).font(.caption2),
+            context.draw(Text(name).font(.caption2).foregroundStyle(Palette.ink),
                          at: CGPoint(x: center.x + sin(angle) * middle, y: center.y - cos(angle) * middle))
         }
         let focus = arcs.first { $0.item.id == hovered }?.item
