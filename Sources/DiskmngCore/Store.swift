@@ -1,0 +1,277 @@
+import Foundation
+import SQLite3
+
+public struct Snapshot: Sendable, Hashable {
+    public var id: Int64 = 0
+    public var root: String
+    public var time: Date
+    public var uuid: String
+    public var eventID: UInt64
+    public var used: Int64
+    public var fullScanTime: Date
+}
+
+public struct StoreError: Error, CustomStringConvertible {
+    public var description: String
+}
+
+/// 記録の保存先(SQLite)。1つのスレッドから順番に使う
+public final class Store: @unchecked Sendable {
+    private var db: OpaquePointer?
+    private let lock = NSRecursiveLock()
+    public let url: URL
+
+    /// 履歴として残すフォルダの最小サイズと、記録し直す最小の変化量
+    private let historyMinimum: Int64 = 10_000_000
+    private let historyDelta: Int64 = 1_000_000
+
+    public static var defaultDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("diskmng")
+    }
+
+    public init(directory: URL = Store.defaultDirectory) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent("diskmng.sqlite")
+        guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw StoreError(description: "記録を開けません") }
+        try exec("""
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY, root TEXT, time REAL, uuid TEXT,
+          event_id INTEGER, used INTEGER, full_time REAL);
+        CREATE TABLE IF NOT EXISTS dirs(root TEXT, id INTEGER, parent INTEGER, name TEXT, size INTEGER,
+          files INTEGER, recent INTEGER, modified INTEGER, unreadable INTEGER, PRIMARY KEY(root, id));
+        CREATE TABLE IF NOT EXISTS big_files(root TEXT, dir INTEGER, name TEXT, size INTEGER, modified INTEGER);
+        CREATE TABLE IF NOT EXISTS dir_history(snapshot INTEGER, path TEXT, size INTEGER,
+          PRIMARY KEY(snapshot, path)) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS removals(time REAL, path TEXT, size INTEGER);
+        """)
+    }
+
+    deinit { sqlite3_close(db) }
+
+    // MARK: - SQL の薄いラッパー
+
+    private enum Value {
+        case int(Int64), real(Double), text(String)
+    }
+
+    private func exec(_ sql: String) throws {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw StoreError(description: String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw StoreError(description: String(cString: sqlite3_errmsg(db)))
+        }
+        return statement
+    }
+
+    private func bind(_ statement: OpaquePointer, _ values: [Value]) {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, value) in values.enumerated() {
+            let index = Int32(offset + 1)
+            switch value {
+            case .int(let v): sqlite3_bind_int64(statement, index, v)
+            case .real(let v): sqlite3_bind_double(statement, index, v)
+            case .text(let v): sqlite3_bind_text(statement, index, v, -1, transient)
+            }
+        }
+    }
+
+    private func step(_ statement: OpaquePointer, _ values: [Value]) throws {
+        sqlite3_reset(statement)
+        bind(statement, values)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw StoreError(description: String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    private func run(_ sql: String, _ values: [Value] = []) throws {
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        try step(statement, values)
+    }
+
+    private func query(_ sql: String, _ values: [Value] = [], row: (OpaquePointer) -> Void) throws {
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        bind(statement, values)
+        while sqlite3_step(statement) == SQLITE_ROW { row(statement) }
+    }
+
+    private func text(_ statement: OpaquePointer, _ column: Int32) -> String {
+        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+    }
+
+    // MARK: - 記録
+
+    public func snapshots(root: String) throws -> [Snapshot] {
+        lock.lock()
+        defer { lock.unlock() }
+        var result: [Snapshot] = []
+        try query("SELECT id,time,uuid,event_id,used,full_time FROM snapshots WHERE root=? ORDER BY time",
+                  [.text(root)]) { s in
+            result.append(Snapshot(
+                id: sqlite3_column_int64(s, 0), root: root,
+                time: Date(timeIntervalSince1970: sqlite3_column_double(s, 1)), uuid: text(s, 2),
+                eventID: UInt64(bitPattern: sqlite3_column_int64(s, 3)), used: sqlite3_column_int64(s, 4),
+                fullScanTime: Date(timeIntervalSince1970: sqlite3_column_double(s, 5))))
+        }
+        return result
+    }
+
+    public func loadTree(root: String) throws -> DirNode? {
+        lock.lock()
+        defer { lock.unlock() }
+        var nodes: [Int64: DirNode] = [:]
+        var top: DirNode?
+        try query("SELECT id,parent,name,size,files,recent,modified,unreadable FROM dirs WHERE root=? ORDER BY id",
+                  [.text(root)]) { s in
+            let parent = nodes[sqlite3_column_int64(s, 1)]
+            let node = DirNode(name: text(s, 2), parent: parent)
+            node.ownSize = sqlite3_column_int64(s, 3)
+            node.ownFiles = Int(sqlite3_column_int64(s, 4))
+            node.ownRecent = sqlite3_column_int64(s, 5)
+            node.ownModified = sqlite3_column_int64(s, 6)
+            node.unreadable = sqlite3_column_int(s, 7) != 0
+            nodes[sqlite3_column_int64(s, 0)] = node
+            if let parent { parent.children.append(node) } else { top = node }
+        }
+        try query("SELECT dir,name,size,modified FROM big_files WHERE root=?", [.text(root)]) { s in
+            nodes[sqlite3_column_int64(s, 0)]?.bigFiles.append(BigFile(
+                name: text(s, 1), size: sqlite3_column_int64(s, 2), modified: sqlite3_column_int64(s, 3)))
+        }
+        top?.aggregate()
+        return top
+    }
+
+    /// 走査結果と、その時点の履歴を保存する
+    @discardableResult
+    public func save(_ tree: DirNode, snapshot: Snapshot) throws -> Int64 {
+        lock.lock()
+        defer { lock.unlock() }
+        let previous = try sizes(root: snapshot.root, at: nil)
+        try exec("BEGIN IMMEDIATE")
+        do {
+            let root = Value.text(snapshot.root)
+            try run("DELETE FROM dirs WHERE root=?", [root])
+            try run("DELETE FROM big_files WHERE root=?", [root])
+            try run("INSERT INTO snapshots(root,time,uuid,event_id,used,full_time) VALUES(?,?,?,?,?,?)", [
+                root, .real(snapshot.time.timeIntervalSince1970), .text(snapshot.uuid),
+                .int(Int64(bitPattern: snapshot.eventID)), .int(snapshot.used),
+                .real(snapshot.fullScanTime.timeIntervalSince1970),
+            ])
+            let id = sqlite3_last_insert_rowid(db)
+
+            let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?)")
+            let big = try prepare("INSERT INTO big_files VALUES(?,?,?,?,?)")
+            let history = try prepare("INSERT OR REPLACE INTO dir_history VALUES(?,?,?)")
+            defer { [dir, big, history].forEach { sqlite3_finalize($0) } }
+
+            var next: Int64 = 0
+            var seen = Set<String>()
+            var failure: Error?
+            func insert(_ node: DirNode, parent: Int64, path: String) {
+                guard failure == nil else { return }
+                next += 1
+                let current = next
+                do {
+                    try step(dir, [root, .int(current), .int(parent), .text(node.name), .int(node.ownSize),
+                                   .int(Int64(node.ownFiles)), .int(node.ownRecent), .int(node.ownModified),
+                                   .int(node.unreadable ? 1 : 0)])
+                    for file in node.bigFiles {
+                        try step(big, [root, .int(current), .text(file.name), .int(file.size), .int(file.modified)])
+                    }
+                    let old = previous[path]
+                    if node.size >= historyMinimum {
+                        seen.insert(path)
+                        if old == nil || abs(node.size - old!) >= historyDelta {
+                            try step(history, [.int(id), .text(path), .int(node.size)])
+                        }
+                    }
+                } catch { failure = error }
+                for child in node.children {
+                    insert(child, parent: current,
+                           path: path.hasSuffix("/") ? path + child.name : path + "/" + child.name)
+                }
+            }
+            insert(tree, parent: 0, path: tree.path)
+            if let failure { throw failure }
+            // 消えた、または小さくなったフォルダは 0 として記録する
+            for (path, size) in previous where size > 0 && !seen.contains(path) {
+                try step(history, [.int(id), .text(path), .int(0)])
+            }
+            try exec("COMMIT")
+            return id
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// 指定した記録の時点での、フォルダごとの合計(snapshot が nil なら最新)
+    public func sizes(root: String, at snapshot: Int64?) throws -> [String: Int64] {
+        lock.lock()
+        defer { lock.unlock() }
+        var result: [String: Int64] = [:]
+        try query("""
+            SELECT h.path, h.size, MAX(h.snapshot) FROM dir_history h JOIN snapshots s ON s.id=h.snapshot
+            WHERE s.root=? AND s.id<=? GROUP BY h.path
+            """, [.text(root), .int(snapshot ?? Int64.max)]) { s in
+            result[text(s, 0)] = sqlite3_column_int64(s, 1)
+        }
+        return result
+    }
+
+    public func recordRemoval(path: String, size: Int64, time: Date = Date()) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("INSERT INTO removals VALUES(?,?,?)",
+                [.real(time.timeIntervalSince1970), .text(path), .int(size)])
+    }
+
+    public func removals(since: Date) throws -> [(path: String, size: Int64)] {
+        lock.lock()
+        defer { lock.unlock() }
+        var result: [(String, Int64)] = []
+        try query("SELECT path,size FROM removals WHERE time>=?", [.real(since.timeIntervalSince1970)]) { s in
+            result.append((text(s, 0), sqlite3_column_int64(s, 1)))
+        }
+        return result
+    }
+
+    /// 直近7日はすべて、90日までは1日1件、それより古いものは週1件を残す
+    public func thin(root: String, now: Date = Date()) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        let all = try snapshots(root: root)
+        var kept = Set<String>()
+        var drop: [Int64] = []
+        // 新しい順に見て、各区間の最後の1件を残す
+        for snapshot in all.reversed() {
+            let age = now.timeIntervalSince(snapshot.time)
+            if age <= 7 * 86_400 { continue }
+            let unit: Double = age <= 90 * 86_400 ? 86_400 : 7 * 86_400
+            let key = "\(unit):\(Int(snapshot.time.timeIntervalSince1970 / unit))"
+            if !kept.insert(key).inserted { drop.append(snapshot.id) }
+        }
+        for id in drop.sorted() { try remove(snapshot: id, root: root) }
+    }
+
+    private func remove(snapshot id: Int64, root: String) throws {
+        // 後の記録が参照できるように、変化分は次の記録へ引き継ぐ
+        var next: Int64?
+        try query("SELECT MIN(id) FROM snapshots WHERE root=? AND id>?", [.text(root), .int(id)]) { s in
+            if sqlite3_column_type(s, 0) != SQLITE_NULL { next = sqlite3_column_int64(s, 0) }
+        }
+        if let next {
+            try run("UPDATE OR IGNORE dir_history SET snapshot=? WHERE snapshot=?", [.int(next), .int(id)])
+        }
+        try run("DELETE FROM dir_history WHERE snapshot=?", [.int(id)])
+        try run("DELETE FROM snapshots WHERE id=?", [.int(id)])
+    }
+}
