@@ -56,21 +56,21 @@ public struct SafetyRules: Sendable {
         if protectedFolders.contains(path) {
             return Verdict(level: .protected, reason: "丸ごと削除してはいけないフォルダです")
         }
-        if let rule = match(path)?.rule { return Verdict(level: rule.level, reason: rule.reason) }
+        if let rule = match(path) { return Verdict(level: rule.level, reason: rule.reason) }
         return Verdict(level: .unknown, reason: "該当するルールがありません")
     }
 
     /// path かその親に該当する、一番深いルール
-    private func match(_ path: String) -> (rule: RuleDefinition, folder: String)? {
+    private func match(_ path: String) -> RuleDefinition? {
         var folder = path
         while folder.count > 1 {
             let name = (folder as NSString).lastPathComponent
             let parent = (folder as NSString).deletingLastPathComponent
             for rule in ruleDefinitions {
                 if rule.path.hasPrefix("~") {
-                    if expand(rule.path) == folder { return (rule, folder) }
+                    if expand(rule.path) == folder { return rule }
                 } else if rule.path == name, rule.siblings.contains(where: { exists(parent + "/" + $0) }) {
-                    return (rule, folder)
+                    return rule
                 }
             }
             folder = parent
@@ -78,11 +78,22 @@ public struct SafetyRules: Sendable {
         return nil
     }
 
-    /// 開発者向けの一覧に出すフォルダそのもの(中の項目は含まない)
+    /// 開発者向けの一覧に出すフォルダそのもの(中の項目は含まない)。
+    /// 全フォルダに対して呼ぶので、親は辿らない
     public func developerArtifact(_ path: String) -> Verdict? {
-        guard let found = match(path), found.folder == path, found.rule.developer,
-              verdict(for: path).level != .protected else { return nil }
-        return Verdict(level: found.rule.level, reason: found.rule.reason)
+        let name = (path as NSString).lastPathComponent
+        for rule in ruleDefinitions where rule.developer {
+            if rule.path.hasPrefix("~") {
+                guard expand(rule.path) == path else { continue }
+            } else {
+                guard rule.path == name else { continue }
+                let parent = (path as NSString).deletingLastPathComponent
+                guard rule.siblings.contains(where: { exists(parent + "/" + $0) }) else { continue }
+            }
+            guard verdict(for: path).level != .protected else { return nil }
+            return Verdict(level: rule.level, reason: rule.reason)
+        }
+        return nil
     }
 
     public func isCache(_ path: String) -> Bool {

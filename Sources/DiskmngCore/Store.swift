@@ -260,6 +260,8 @@ public final class Store: @unchecked Sendable {
             if !kept.insert(key).inserted { drop.append(snapshot.id) }
         }
         for id in drop.sorted() { try remove(snapshot: id, root: root) }
+        // 書き込みログが本体より大きく残らないように切り詰める
+        try exec("PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     private func remove(snapshot id: Int64, root: String) throws {

@@ -146,7 +146,7 @@ struct GrowthView: View {
 }
 
 struct DeveloperView: View {
-    struct Artifact: Identifiable {
+    struct Artifact: Identifiable, Sendable {
         var path: String
         var size: Int64
         var touched: Int64
@@ -156,12 +156,18 @@ struct DeveloperView: View {
 
     @Environment(AppModel.self) private var model
     @State private var oldOnly = false
+    /// 全フォルダを調べるので、画面とは別のスレッドで集める
+    @State private var found: [Artifact]?
 
     private var artifacts: [Artifact] {
-        guard let tree = model.tree else { return [] }
+        let limit = Int64(Date().timeIntervalSince1970) - 180 * 86_400
+        return (found ?? []).filter { !oldOnly || $0.touched < limit }
+    }
+
+    nonisolated private static func collect(_ tree: DirNode, rules: SafetyRules) -> [Artifact] {
         var result: [Artifact] = []
         tree.walk { node in
-            guard let verdict = model.rules.developerArtifact(Paths.display(node.path)) else { return true }
+            guard let verdict = rules.developerArtifact(Paths.display(node.path)) else { return true }
             // 生成物自身を除いた、プロジェクトの最終更新
             let parent = node.parent
             let touched = max(parent?.ownModified ?? node.modified,
@@ -171,8 +177,7 @@ struct DeveloperView: View {
             }
             return false
         }
-        let limit = Int64(Date().timeIntervalSince1970) - 180 * 86_400
-        return result.filter { !oldOnly || $0.touched < limit }.sorted { $0.size > $1.size }
+        return result.sorted { $0.size > $1.size }
     }
 
     var body: some View {
@@ -188,7 +193,9 @@ struct DeveloperView: View {
                 .disabled(list.isEmpty)
             }
             .padding(12)
-            if list.isEmpty {
+            if found == nil {
+                ProgressView("探しています").frame(maxHeight: .infinity)
+            } else if list.isEmpty {
                 ContentUnavailableView("該当するフォルダはありません", systemImage: "hammer")
                     .frame(maxHeight: .infinity)
             } else {
@@ -208,6 +215,11 @@ struct DeveloperView: View {
                     .contextMenu { ItemMenu(paths: [artifact.path]) }
                 }
             }
+        }
+        .task(id: model.tree.map(ObjectIdentifier.init)) {
+            guard let tree = model.tree else { return }
+            let rules = model.rules
+            found = await Task.detached { Self.collect(tree, rules: rules) }.value
         }
     }
 }
