@@ -163,3 +163,39 @@ func removingAgentStopsJob() throws {
     #expect(result.runningAgents.isEmpty)
     #expect(!LaunchAgents.launchctl("print", "\(domain)/\(label)"))
 }
+
+@Test func cleanupCandidates() throws {
+    let box = try Sandbox()
+    for path in ["Library/Caches/com.example.a/x", "Library/Caches/com.apple.b/x", "Downloads/old.zip",
+                 "Downloads/new.zip", "p/node_modules/x", "Library/Developer/Xcode/DerivedData/x"] {
+        try box.file(path, bytes: 10_000)
+    }
+    try box.file("p/package.json", bytes: 10)
+    let old = Date(timeIntervalSinceNow: -400 * 86_400)
+    for path in ["Downloads/old.zip", "p/package.json"] {
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: box.path + "/" + path)
+    }
+    let found = Cleanup.candidates(scan(box.path), rules: SafetyRules(home: box.path), minimum: 1)
+    func names(_ id: String) -> [String] {
+        found.first { $0.id == id }?.paths.map { ($0 as NSString).lastPathComponent } ?? []
+    }
+    #expect(names("caches") == ["com.example.a"])
+    #expect(names("downloads") == ["old.zip"])
+    #expect(names("stale:node_modules") == ["node_modules"])
+    #expect(found.contains { $0.title == "Xcode の DerivedData" && $0.level == .regenerable })
+}
+
+@Test func diagramNavigation() {
+    let items: [(id: String, depth: Int)] = [("a", 0), ("a1", 1), ("a2", 1), ("b", 0), ("b1", 1)]
+    func move(_ move: DiagramNavigation.Move, _ from: String?) -> String? {
+        DiagramNavigation.move(move, from: from, in: items)
+    }
+    #expect(move(.next, nil) == "a")
+    #expect(move(.next, "a") == "b")
+    #expect(move(.child, "a") == "a1")
+    #expect(move(.next, "a1") == "a2")
+    #expect(move(.next, "a2") == nil, "別の親の子へは移らない")
+    #expect(move(.previous, "b1") == nil)
+    #expect(move(.parent, "a2") == "a")
+    #expect(move(.child, "b1") == nil)
+}
