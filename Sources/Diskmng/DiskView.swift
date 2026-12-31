@@ -10,6 +10,7 @@ struct DiskView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
+            modeBar
             breadcrumb
             Divider()
             switch model.mode {
@@ -31,22 +32,30 @@ struct DiskView: View {
         }
         .toolbar {
             ToolbarItem {
-                Picker("表示", selection: $model.mode) {
-                    ForEach(ViewMode.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .help("長方形 / サンバースト / リスト")
-            }
-            ToolbarItem {
-                Picker("色分け", selection: $model.colorMode) {
-                    ForEach(ColorMode.allCases) { Text("色: \($0.rawValue)").tag($0) }
-                }
-                .disabled(model.mode == .list)
-            }
-            ToolbarItem {
                 Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }
             }
         }
+    }
+
+    private var modeBar: some View {
+        @Bindable var model = model
+        return HStack {
+            Picker("表示", selection: $model.mode) {
+                ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            Spacer()
+            if model.mode != .list {
+                Picker("色分け", selection: $model.colorMode) {
+                    ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
     }
 
     private var breadcrumb: some View {
@@ -109,25 +118,50 @@ struct TreemapView: View {
         var item: Item
         var rect: CGRect
         var branch: Int
-        var nested: Bool
+        var depth: Int
+        var open: Bool
     }
 
-    /// 2階層分の配置。小さすぎるものは省く
+    /// 展開した中身を入れられる大きさか
+    private func fits(_ rect: CGRect) -> Bool { rect.width > 40 && rect.height > 48 }
+
+    /// 一番上の階層は大きければ自動で、それより下はクリックしたものを展開する
     private func cells(in size: CGSize) -> [Cell] {
         var result: [Cell] = []
-        let top = Array(model.items.prefix(200))
-        let rects = Treemap.layout(top.map { Double($0.size) }, in: CGRect(origin: .zero, size: size))
-        for (index, (item, rect)) in zip(top, rects).enumerated() where rect.width > 2 && rect.height > 2 {
-            result.append(Cell(item: item, rect: rect, branch: index, nested: false))
-            guard let node = item.node, rect.width > 70, rect.height > 60 else { continue }
-            let inner = CGRect(x: rect.minX + 3, y: rect.minY + 36, width: rect.width - 6, height: rect.height - 39)
-            let children = Array(Items.children(of: node, listFiles: false).prefix(60))
-            let childRects = Treemap.layout(children.map { Double($0.size) }, in: inner)
-            for (child, childRect) in zip(children, childRects) where childRect.width > 3 && childRect.height > 3 {
-                result.append(Cell(item: child, rect: childRect, branch: index, nested: true))
+        func place(_ items: [Item], in area: CGRect, depth: Int, branch: Int?) {
+            let shown = Array(items.prefix(depth == 0 ? 200 : 80))
+            let rects = Treemap.layout(shown.map { Double($0.size) }, in: area)
+            for (index, (item, rect)) in zip(shown, rects).enumerated() where rect.width > 3 && rect.height > 3 {
+                let asked = model.unfolded.contains(item.id)
+                let automatic = depth == 0 && rect.width > 70 && rect.height > 60
+                let open = item.node != nil && fits(rect) && (asked || automatic)
+                let color = branch ?? index
+                result.append(Cell(item: item, rect: rect, branch: color, depth: depth, open: open))
+                guard open, let node = item.node else { continue }
+                // 上の帯は名前を出し、クリックで閉じる場所にする
+                let header: CGFloat = rect.height > 80 ? 36 : 20
+                let inner = CGRect(x: rect.minX + 3, y: rect.minY + header,
+                                   width: rect.width - 6, height: rect.height - header - 3)
+                let children = asked ? model.contents(of: node) : Items.children(of: node, listFiles: false)
+                place(children, in: inner, depth: depth + 1, branch: color)
             }
         }
+        place(model.items, in: CGRect(origin: .zero, size: size), depth: 0, branch: nil)
         return result
+    }
+
+    /// クリックで展開と折りたたみ。展開するには小さいフォルダは、そのフォルダへ移動する
+    private func click(at point: CGPoint, cells: [Cell]) {
+        guard let cell = cells.last(where: { $0.rect.contains(point) }) else { return }
+        model.selection = [cell.item.id]
+        guard cell.item.node != nil else { return }
+        if model.unfolded.remove(cell.item.id) != nil { return }
+        if cell.open { return }
+        if fits(cell.rect) {
+            model.unfolded.insert(cell.item.id)
+        } else {
+            model.activate(cell.item.id)
+        }
     }
 
     var body: some View {
@@ -137,8 +171,15 @@ struct TreemapView: View {
                 for cell in cells {
                     let path = Path(roundedRect: cell.rect.insetBy(dx: 1, dy: 1), cornerRadius: 3)
                     context.fill(path, with: .color(model.color(for: cell.item, branch: cell.branch)))
-                    if cell.nested { context.fill(path, with: .color(.black.opacity(0.18))) }
+                    if cell.depth > 0 {
+                        context.fill(path, with: .color(.black.opacity(min(0.4, 0.14 * Double(cell.depth)))))
+                        context.stroke(path, with: .color(.white.opacity(0.2)), lineWidth: 0.5)
+                    }
                     drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size), in: cell.rect)
+                }
+                // 選択の枠は、中身の上に描く
+                for cell in cells {
+                    let path = Path(roundedRect: cell.rect.insetBy(dx: 1, dy: 1), cornerRadius: 3)
                     if model.selection.contains(cell.item.id) {
                         context.stroke(path, with: .color(.primary), lineWidth: 3)
                     } else if hovered == cell.item.id {
@@ -146,20 +187,18 @@ struct TreemapView: View {
                     }
                 }
             }
+            .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
                     hovered = cells.last { $0.rect.contains(point) }?.item.id
                 }
             }
             .onTapGesture(count: 2) { if let hovered { model.activate(hovered) } }
-            .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                if let id = cells.last(where: { $0.rect.contains(value.location) })?.item.id {
-                    model.selection = [id]
-                }
-            })
+            .simultaneousGesture(SpatialTapGesture().onEnded { click(at: $0.location, cells: cells) })
             .contextMenu { ItemMenu(paths: hovered.map { [$0] } ?? []) }
         }
         .padding(8)
+        .help("クリックで中身を展開、ダブルクリックでそのフォルダへ移動")
         .accessibilityLabel("長方形の図。詳しい操作はリスト表示を使ってください")
     }
 }
