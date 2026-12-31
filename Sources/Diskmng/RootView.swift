@@ -1,0 +1,207 @@
+import DiskmngCore
+import SwiftUI
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationSplitView {
+            List(Section.allCases, selection: Binding(
+                get: { model.section }, set: { model.section = $0 ?? .overview })
+            ) { section in
+                Label(section.rawValue, systemImage: section.symbol).tag(section)
+            }
+            .navigationSplitViewColumnWidth(min: 160, ideal: 180)
+        } detail: {
+            VStack(spacing: 0) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !model.cart.isEmpty { CartBar() }
+                statusBar
+            }
+            .toolbar {
+                ToolbarItem {
+                    Menu {
+                        TargetButtons()
+                    } label: {
+                        Label(targetName, systemImage: "folder")
+                    }
+                    .disabled(model.isScanning)
+                    .labelStyle(.titleAndIcon)
+                }
+                ToolbarItem {
+                    if model.isScanning {
+                        Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
+                    } else {
+                        Button("更新", systemImage: "arrow.clockwise") { model.refresh() }
+                            .disabled(model.root == nil)
+                    }
+                }
+            }
+            .navigationTitle(model.section.rawValue)
+        }
+        .alert("diskmng", isPresented: Binding(
+            get: { model.message != nil }, set: { if !$0 { model.message = nil } })
+        ) { Button("OK") {} } message: { Text(model.message ?? "") }
+    }
+
+    private var targetName: String {
+        guard let root = model.root else { return "対象を選ぶ" }
+        if root == Paths.dataVolume { return "ディスク全体" }
+        if root == NSHomeDirectory() { return "ホーム" }
+        return (root as NSString).lastPathComponent
+    }
+
+    @ViewBuilder private var content: some View {
+        if model.section == .apps {
+            AppsView()
+        } else if model.tree == nil {
+            if model.isScanning { ScanningView() } else { WelcomeView() }
+        } else {
+            switch model.section {
+            case .overview: OverviewView()
+            case .disk: DiskView()
+            case .growth: GrowthView()
+            case .developer: DeveloperView()
+            case .apps: EmptyView()
+            }
+        }
+    }
+
+    private var statusBar: some View {
+        HStack(spacing: 8) {
+            if model.isScanning {
+                ProgressView().controlSize(.small)
+                if let progress = model.progress {
+                    Text("\(progress.files.formatted())ファイル / \(ByteFormat.string(progress.size))")
+                        .monospacedDigit()
+                }
+            }
+            Text(model.status)
+            Spacer()
+            if let tree = model.tree, tree.unreadableCount > 0 {
+                Text("未計測のフォルダ \(tree.unreadableCount.formatted())")
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+}
+
+struct TargetButtons: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button("ホーム") { model.select(root: NSHomeDirectory()) }
+        Button("ディスク全体") { model.select(root: Paths.dataVolume) }
+        Button("フォルダを選ぶ…") { model.chooseFolder() }
+    }
+}
+
+struct WelcomeView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "chart.pie").font(.system(size: 56)).foregroundStyle(.tint)
+            Text("走査する対象を選んでください").font(.title2)
+            HStack { TargetButtons() }.controlSize(.large)
+            if !model.hasFullDiskAccess { AccessNotice().frame(maxWidth: 520) }
+        }
+        .padding(40)
+    }
+}
+
+struct AccessNotice: View {
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("フルディスクアクセスがありません", systemImage: "lock")
+                    .font(.headline)
+                Text("一部のフォルダは「未計測」になります。システム設定の「プライバシーとセキュリティ > フルディスクアクセス」で diskmng を許可してください。")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("システム設定を開く") {
+                    NSWorkspace.shared.open(URL(string:
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+    }
+}
+
+/// 走査中は、最上位のフォルダの大きさを順次描く
+struct ScanningView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let buckets = (model.progress?.buckets ?? []).filter { $0.size > 0 }.sorted { $0.size > $1.size }
+        Canvas { context, size in
+            let rects = Treemap.layout(buckets.map { Double($0.size) }, in: CGRect(origin: .zero, size: size))
+            for (index, rect) in rects.enumerated() where rect.width > 1 && rect.height > 1 {
+                context.fill(Path(rect.insetBy(dx: 1, dy: 1)), with: .color(Palette.branch(index)))
+                drawLabel(context, buckets[index].name, ByteFormat.string(buckets[index].size), in: rect)
+            }
+        }
+        .padding(12)
+        .overlay { if buckets.isEmpty { ProgressView("読み込んでいます") } }
+    }
+}
+
+struct CartBar: View {
+    @Environment(AppModel.self) private var model
+    @State private var showList = false
+    @State private var confirmPermanent = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "basket").font(.title3)
+            VStack(alignment: .leading) {
+                Text("回収かご: \(model.cart.count)項目 / \(ByteFormat.string(model.cartSize))").font(.headline)
+                Text(model.reclaimable.map { "削除で空く見込み \(ByteFormat.string($0))" } ?? "見込みを計算中")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Button("中身") { showList.toggle() }
+                .popover(isPresented: $showList) { list }
+            Spacer()
+            Button("空にする") { model.emptyCart() }
+            Button("完全に削除…", role: .destructive) { confirmPermanent = true }
+            Button("ゴミ箱に入れる") {
+                Task { await model.remove(model.cart, permanently: false) }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(12)
+        .background(.regularMaterial)
+        .disabled(model.isScanning)
+        .confirmationDialog("\(model.cart.count)項目を完全に削除しますか?", isPresented: $confirmPermanent) {
+            Button("完全に削除", role: .destructive) {
+                Task { await model.remove(model.cart, permanently: true) }
+            }
+        } message: {
+            Text("この操作は取り消せません。")
+        }
+    }
+
+    private var list: some View {
+        List(model.cart) { item in
+            HStack {
+                VStack(alignment: .leading) {
+                    Text((item.path as NSString).lastPathComponent)
+                    Text(Paths.display(item.path)).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer()
+                SafetyBadge(level: model.verdict(item.path).level)
+                Text(ByteFormat.string(item.size)).monospacedDigit()
+                Button("外す", systemImage: "minus.circle") { model.removeFromCart(item.path) }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+        }
+        .frame(width: 520, height: 320)
+    }
+}
