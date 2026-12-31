@@ -199,7 +199,7 @@ struct TreemapView: View {
         }
         .padding(8)
         .help("クリックで中身を展開、ダブルクリックでそのフォルダへ移動")
-        .accessibilityLabel("長方形の図。詳しい操作はリスト表示を使ってください")
+        .accessibilityLabel("ツリーマップの図。詳しい操作はリスト表示を使ってください")
     }
 }
 

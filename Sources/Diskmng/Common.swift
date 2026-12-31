@@ -45,7 +45,7 @@ struct SafetyBadge: View {
     }
 }
 
-/// 長方形の中に名前とサイズを書く。入らなければ省く
+/// 枠の中に名前とサイズを書く。入らなければ省く
 func drawLabel(_ context: GraphicsContext, _ name: String, _ detail: String?, in rect: CGRect) {
     guard rect.width > 46, rect.height > 18 else { return }
     var clipped = context

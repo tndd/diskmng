@@ -22,7 +22,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .treemap: "長方形"
+        case .treemap: "ツリーマップ"
         case .sunburst: "サンバースト"
         case .list: "リスト"
         }
@@ -76,7 +76,7 @@ final class AppModel {
     private(set) var items: [Item] = []
     var selection = Set<String>()
     var expanded = Set<String>()
-    /// 長方形の図で、クリックして中身を展開したフォルダ
+    /// ツリーマップの図で、クリックして中身を展開したフォルダ
     var unfolded = Set<String>()
     /// 図で読んだフォルダの中身。マウスを動かすたびに読み直さないようにする
     @ObservationIgnored private var listed: [String: [Item]] = [:]
