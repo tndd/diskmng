@@ -6,6 +6,11 @@ public enum Motion {
         let least = max(1, Double(whole) * share)
         return zip(old, new).contains { Double(abs($0 - $1)) >= least }
     }
+
+    /// アプリ1つの大きさが、並びや表示を直すほど変わったか。小さな揺れは 10MB まで見逃す
+    public static func sizeMoved(_ old: Int64, _ new: Int64) -> Bool {
+        abs(new - old) >= 10_000_000 && moved([old], [new], whole: max(old, new), share: 0.02)
+    }
 }
 
 /// 概要の輪に出した内訳

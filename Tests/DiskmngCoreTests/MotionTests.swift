@@ -18,3 +18,10 @@ import Testing
     #expect(Motion.moved([1], [1, 2], whole: 100))
     #expect(!Motion.moved([0, 0], [0, 0], whole: 0))
 }
+
+@Test func appSizeIgnoresSmallDrift() {
+    #expect(!Motion.sizeMoved(1_000_000, 9_000_000), "10MB 未満")
+    #expect(!Motion.sizeMoved(10_000_000_000, 10_100_000_000), "2% 未満")
+    #expect(Motion.sizeMoved(10_000_000_000, 10_300_000_000))
+    #expect(Motion.sizeMoved(2_000_000_000, 500_000_000))
+}

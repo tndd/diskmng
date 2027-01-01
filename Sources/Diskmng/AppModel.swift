@@ -420,22 +420,50 @@ final class AppModel {
 
     // MARK: - アプリ
 
-    /// アプリと、関連するデータの大きさ。測るのに時間がかかるので、画面を移っても残す
+    /// アプリと、関連するデータの大きさ。測るのに時間がかかるので記録し、次に起動した時はその値から出す
     private(set) var apps: [AppInfo] = []
     private(set) var appData: [String: Int64] = [:]
     private(set) var isLoadingApps = false
+    /// 起動してから一覧を作り直したか、と大きさを測り直したアプリ
+    @ObservationIgnored private var appsListed = false
+    @ObservationIgnored private var measuredApps = Set<String>()
 
-    func loadApps(again: Bool = false) async {
-        guard !isLoadingApps, again || apps.isEmpty || appData.count < apps.count else { return }
+    private struct AppsRecord: Codable {
+        var apps: [AppInfo]
+        var data: [String: Int64]
+    }
+
+    func loadApps() async {
+        guard !isLoadingApps, !appsListed || measuredApps.count < apps.count else { return }
         isLoadingApps = true
         defer { isLoadingApps = false }
-        if again || apps.isEmpty { apps = await Task.detached { AppCatalog().apps() }.value }
-        // データの大きさは後から足していく
-        for app in apps where again || appData[app.id] == nil {
+        if !appsListed {
+            if apps.isEmpty, let data = defaults.data(forKey: "apps"),
+               let record = try? JSONDecoder().decode(AppsRecord.self, from: data) {
+                apps = record.apps.filter { FileManager.default.fileExists(atPath: $0.path) }
+                appData = record.data
+            }
+            let found = await Task.detached { AppCatalog().apps() }.value
+            let known = Dictionary(apps.map { ($0.id, $0.size) }, uniquingKeysWith: { a, _ in a })
+            // 見て分かるほど変わっていなければ、前の値のままにして並びを動かさない
+            apps = found.map { app in
+                var app = app
+                if let old = known[app.id], !Motion.sizeMoved(old, app.size) { app.size = old }
+                return app
+            }
+            appsListed = true
+        }
+        for app in apps where !measuredApps.contains(app.id) {
             if Task.isCancelled { break }
-            appData[app.id] = await Task.detached {
+            let size = await Task.detached {
                 AppCatalog().relatedFiles(for: app).filter(\.preselected).reduce(Int64(0)) { $0 + $1.size }
             }.value
+            if appData[app.id].map({ Motion.sizeMoved($0, size) }) ?? true { appData[app.id] = size }
+            measuredApps.insert(app.id)
+        }
+        // 途中で画面を離れた時も、測れた分は残す
+        if let data = try? JSONEncoder().encode(AppsRecord(apps: apps, data: appData)) {
+            defaults.set(data, forKey: "apps")
         }
     }
 
