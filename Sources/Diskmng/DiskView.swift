@@ -318,7 +318,7 @@ struct SunburstView: View {
                          at: CGPoint(x: center.x + sin(angle) * middle, y: center.y - cos(angle) * middle))
         }
         let focus = arcs.first { $0.item.id == hovered }?.item
-        context.draw(Text(focus?.name ?? model.current?.name.split(separator: "/").last.map(String.init) ?? "/")
+        context.draw(Text(focus?.name ?? model.current.map { ($0.parent == nil ? Paths.display($0.name) : $0.name) as NSString }?.lastPathComponent ?? "/")
             .font(.headline), at: CGPoint(x: center.x, y: center.y - 10))
         context.draw(Text(ByteFormat.string(focus?.size ?? model.current?.size ?? 0))
             .font(.title3).monospacedDigit(), at: CGPoint(x: center.x, y: center.y + 12))

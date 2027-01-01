@@ -21,12 +21,17 @@ struct DiskmngApp: App {
                 Button("全体をスキャンし直す") { model.refresh(forceFull: true) }
                     .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.root == nil || model.isBusy)
             }
-            CommandGroup(replacing: .undoRedo) {
+            CommandGroup(after: .undoRedo) {
                 Button("削除を取り消す") { Task { await model.undoRemoval() } }
-                    .keyboardShortcut("z")
+                    .keyboardShortcut("z", modifiers: [.command, .option])
                     .disabled(model.isBusy || model.lastRemoval?.trashed.isEmpty != false)
             }
             CommandMenu("表示項目") {
+                ForEach(Array(Section.allCases.enumerated()), id: \.element) { index, section in
+                    Button(section.rawValue) { model.section = section }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                }
+                Divider()
                 ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
                     Button(mode.title) { model.section = .disk; model.mode = mode }
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))

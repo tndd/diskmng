@@ -121,6 +121,16 @@ public final class DirNode: @unchecked Sendable {
         for child in children { child.walk(visit) }
     }
 
+    /// パスも渡す walk。path は親を辿って組み立てるので、全ノードで使う時はこちらが速い
+    public func walkPaths(_ visit: (DirNode, String) -> Bool) {
+        func go(_ node: DirNode, _ path: String) {
+            guard visit(node, path) else { return }
+            let base = path.hasSuffix("/") ? path : path + "/"
+            for child in node.children { go(child, base + child.name) }
+        }
+        go(self, path)
+    }
+
     /// 消した項目を除いた新しい木を返す。走査し直さずに、削除の結果を画面へ反映するために使う。
     /// 木にない項目は無視する
     public func pruned(_ removed: [(path: String, size: Int64)]) -> DirNode {

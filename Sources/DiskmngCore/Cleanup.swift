@@ -50,7 +50,8 @@ public enum Cleanup {
                                  minimum: Int64 = 10_000_000) -> [DeveloperArtifact] {
         var result: [DeveloperArtifact] = []
         tree.walk { node in
-            guard let verdict = rules.developerArtifact(Paths.display(node.path)) else { return true }
+            guard node.parent == nil || SafetyRules.developerNames.contains(node.name),
+                  let verdict = rules.developerArtifact(Paths.display(node.path)) else { return true }
             if node.size >= minimum {
                 result.append(DeveloperArtifact(path: node.path, size: node.size, touched: touched(node),
                                                 verdict: verdict))
@@ -71,11 +72,15 @@ public enum Cleanup {
             found[id, default: Candidate(id: id, title: title, detail: detail, level: level)].add(path, size)
         }
 
+        // 丸ごとではなく中身を消す場所
+        let contents = [rules.home + "/Library/Caches": ("ユーザーのキャッシュ", "caches"),
+                        rules.home + "/Library/Logs": ("ログ", "logs")]
+        let names = SafetyRules.developerNames.union(["Caches", "Logs", "Downloads"])
         tree.walk { node in
+            // パスの組み立てと照合は遅いので、関係する名前のフォルダだけで行う。
+            // 走査の対象そのものの名前は絶対パスなので、必ず調べる
+            guard node.parent == nil || names.contains(node.name) else { return true }
             let path = Paths.display(node.path)
-            // 丸ごとではなく中身を消す場所
-            let contents = [rules.home + "/Library/Caches": ("ユーザーのキャッシュ", "caches"),
-                            rules.home + "/Library/Logs": ("ログ", "logs")]
             if let (title, id) = contents[path] {
                 for item in Items.children(of: node, listFiles: true)
                 where item.kind != .rest && !item.name.hasPrefix("com.apple.") {
@@ -111,8 +116,13 @@ public enum Cleanup {
                                   exists: (String) -> Bool = { _ in true }) -> [Item] {
         let start = tree.node(at: rules.home) ?? tree.node(at: Paths.dataVolume + rules.home) ?? tree
         var result: [Item] = []
+        let trashName = (trash.path as NSString).lastPathComponent
         start.walk { node in
-            if bundles.contains(where: { node.name.hasSuffix($0) }) || trash.contains(node.path) { return false }
+            if bundles.contains(where: { node.name.hasSuffix($0) })
+                || node.name == trashName && trash.contains(node.path) { return false }
+            // パスの組み立てと並べ替えは、大きいファイルがあるフォルダだけで行う
+            guard !node.bigFiles.isEmpty || node.countedLinks.contains(where: { $0.size >= 50_000_000 })
+            else { return true }
             let found = Items.children(of: node, listFiles: false)
             result += found.filter { item in
                 item.kind == .file && rules.verdict(for: Paths.display(item.path)).level != .protected

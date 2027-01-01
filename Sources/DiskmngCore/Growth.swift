@@ -69,11 +69,12 @@ public enum Growth {
             }
         }
 
-        tree.walk { node in
-            let path = node.path
+        tree.walkPaths { node, path in
             let delta = node.size - (base[path] ?? 0) + (removed[path] ?? 0)
             // 履歴に残さない小さなフォルダは比較しない
-            if base[path] != nil || delta >= reportThreshold { report.deltas[path] = delta }
+            // 親は子より小さくならないので、親が比較の対象外なら中も対象外
+            guard base[path] != nil || delta >= reportThreshold else { return false }
+            report.deltas[path] = delta
             return true
         }
 
