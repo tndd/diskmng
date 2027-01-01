@@ -1,7 +1,6 @@
-// 容量の地図の上に、すりガラスのディスクを載せたアプリアイコンを作る: swift make-icon.swift <out.iconset>
+// 濃い台紙に二重の輪のサンバーストを描き、艶を付けたアプリアイコンを作る: swift make-icon.swift <out.iconset>
 // 寸法の根拠は docs/design.md の「アイコン」
 import AppKit
-import CoreImage
 
 let out = CommandLine.arguments[1]
 try FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
@@ -13,9 +12,8 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
 func mix(_ hex: Int, _ other: NSColor, _ amount: CGFloat) -> NSColor {
     rgb(hex).blended(withFraction: amount, of: other)!
 }
-// アプリ内の標準テーマ(Theme.swift)と同じ4色
-let blue = 0x4285F4, green = 0x3FA757, yellow = 0xF9BB2D, red = 0xE5483B
-let phi = (1 + sqrt(5.0)) / 2
+let blue = 0x4C8DFF, indigo = 0x6C63E8, teal = 0x8CC8E4
+let green = 0x6BD072, yellow = 0xFBC23C, pink = 0xF0587A
 
 /// 1024 四方の座標で描く。影だけは座標の拡大縮小が効かないので、scale を掛ける
 struct Artist {
@@ -23,9 +21,7 @@ struct Artist {
     /// Apple の型: 1024 のうち 824 が台紙、角の丸みは 186
     let plate = NSRect(x: 100, y: 100, width: 824, height: 824)
     let radius: CGFloat = 186
-    let margin: CGFloat = 40
-    let gap: CGFloat = 20
-    var box: NSRect { plate.insetBy(dx: margin, dy: margin) }
+    let center = NSPoint(x: 512, y: 512)
 
     func shadow(_ color: NSColor, down: CGFloat, blur: CGFloat, _ body: () -> Void) {
         NSGraphicsContext.saveGraphicsState()
@@ -55,68 +51,64 @@ struct Artist {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    func tile(_ rect: NSRect, _ color: Int) {
-        // 外周は台紙と同心の角で切り抜き、残った角も線の重ねで丸める
-        let round: CGFloat = 26
-        let outer = CGPath(roundedRect: box.insetBy(dx: round, dy: round), cornerWidth: radius - margin - round,
-                           cornerHeight: radius - margin - round, transform: nil)
-        let core = CGPath(rect: rect.insetBy(dx: round, dy: round), transform: nil).intersection(outer)
+    /// 隣との隙間の幅が内側でも外側でも同じになる扇形。上から光を当てた艶を付ける
+    func slice(_ inner: CGFloat, _ outer: CGFloat, _ start: CGFloat, _ end: CGFloat, _ color: Int) {
+        let round: CGFloat = 9, inset: CGFloat = 8 + round
+        let low = inner + round, high = outer - round
+        let outside = asin(inset / high), inside = asin(inset / low)
+        let from = start * .pi / 180, to = end * .pi / 180
+        let core = CGMutablePath()
+        core.addArc(center: center, radius: high, startAngle: from + outside, endAngle: to - outside, clockwise: false)
+        core.addArc(center: center, radius: low, startAngle: to - inside, endAngle: from + inside, clockwise: true)
+        core.closeSubpath()
         let path = NSBezierPath(cgPath: core.union(core.copy(
             strokingWithWidth: round * 2, lineCap: .round, lineJoin: .round, miterLimit: 1)))
-        shadow(mix(color, .black, 0.45).withAlphaComponent(0.42), down: 6, blur: 14) {
+        shadow(.black.withAlphaComponent(0.5), down: 8, blur: 18) {
             rgb(color).setFill()
             path.fill()
         }
-        NSGradient(colors: [mix(color, .white, 0.16), mix(color, .white, 0.03), mix(color, .black, 0.05)])!
-            .draw(in: path, angle: -90)
-        rim(path, 0.65, width: 5)
+        // 明るさは図全体で1つの光に揃える。扇形ごとに変えると、ばらばらに見える
+        NSGraphicsContext.saveGraphicsState()
+        path.addClip()
+        NSGradient(colors: [mix(color, .white, 0.16), rgb(color), mix(color, .black, 0.14)])!
+            .draw(in: NSRect(x: 186, y: 186, width: 652, height: 652), angle: -90)
+        // 筒のように、輪の真ん中を少し明るくする
+        let middle = (inner + outer) / 2
+        for step in 0..<10 {
+            let width = (outer - inner) * (0.62 - CGFloat(step) * 0.055)
+            let band = NSBezierPath()
+            band.appendArc(withCenter: center, radius: middle + (outer - inner) * 0.12, startAngle: start, endAngle: end)
+            band.lineWidth = width
+            NSColor.white.withAlphaComponent(0.026).setStroke()
+            band.stroke()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        rim(path, 0.75, width: 4)
     }
 
-    /// 台紙と、黄金比で分け続けた地図
-    func base() {
+    func icon() {
         let shape = NSBezierPath(roundedRect: plate, xRadius: radius, yRadius: radius)
-        shadow(.black.withAlphaComponent(0.3), down: 10, blur: 24) {
-            NSColor.white.setFill()
+        shadow(.black.withAlphaComponent(0.32), down: 10, blur: 24) {
+            rgb(0x24272E).setFill()
             shape.fill()
         }
-        NSGradient(starting: .white, ending: rgb(0xE6EAF1))!.draw(in: shape, angle: -90)
-
-        let wide = (box.width - gap) / phi, narrow = box.width - gap - wide
-        let tall = (box.height - gap) / phi, short = box.height - gap - tall
-        let left = (narrow - gap) / phi, x = box.minX + wide + gap
-        tile(NSRect(x: box.minX, y: box.minY, width: wide, height: box.height), blue)
-        tile(NSRect(x: x, y: box.maxY - tall, width: narrow, height: tall), red)
-        tile(NSRect(x: x, y: box.minY, width: left, height: short), yellow)
-        tile(NSRect(x: x + left + gap, y: box.minY, width: narrow - gap - left, height: short), green)
-    }
-
-    /// 後ろの地図をぼかして透かした、ガラスのディスク
-    func disk() {
-        func circle(_ radius: CGFloat) -> NSBezierPath {
-            NSBezierPath(ovalIn: NSRect(x: 512 - radius, y: 512 - radius, width: radius * 2, height: radius * 2))
-        }
-        let size = box.width / phi / 2
-        let shape = circle(size)
-        shape.append(circle(size / phi / phi).reversed)
-
-        let back = bitmap(1024) { Artist(scale: 1).base() }
-        let image = CIImage(bitmapImageRep: back)!
-        let blurred = image.clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: ["inputRadius": 30])
-            .applyingFilter("CIColorControls", parameters: ["inputSaturation": 1.25, "inputBrightness": 0.03])
-        let picture = CIContext().createCGImage(blurred, from: image.extent)!
-
-        shadow(rgb(0x10204A, 0.45), down: 16, blur: 40) {
-            NSColor.white.setFill()
-            shape.fill()
-        }
+        NSGradient(starting: rgb(0x454A56), ending: rgb(0x1B1D22))!.draw(in: shape, angle: -90)
+        // 左上からの光。輪の色を濁らせないように、輪の後ろに敷く
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
-        NSGraphicsContext.current!.cgContext.draw(picture, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
-        NSGradient(starting: .white.withAlphaComponent(0.46), ending: .white.withAlphaComponent(0.22))!
-            .draw(in: shape.bounds, angle: -90)
+        NSGradient(starting: .white.withAlphaComponent(0.30), ending: .white.withAlphaComponent(0))!.draw(
+            fromCenter: NSPoint(x: 330, y: 960), radius: 0, toCenter: NSPoint(x: 330, y: 960), radius: 720, options: [])
         NSGraphicsContext.restoreGraphicsState()
-        rim(shape, 0.95, width: 7)
+
+        slice(112, 212, 0, 150, blue)
+        slice(112, 212, 150, 260, teal)
+        slice(112, 212, 260, 360, yellow)
+        slice(226, 326, 0, 90, blue)
+        slice(226, 326, 92, 130, indigo)
+        slice(226, 326, 152, 220, green)
+        slice(226, 326, 262, 312, pink)
+
+        rim(shape, 0.5, width: 5)
     }
 }
 
@@ -137,9 +129,7 @@ for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let pixels = size * scale
         let rep = bitmap(pixels) {
-            let artist = Artist(scale: CGFloat(pixels) / 1024)
-            artist.base()
-            artist.disk()
+            Artist(scale: CGFloat(pixels) / 1024).icon()
         }
         let name = "icon_\(size)x\(size)\(scale == 2 ? "@2x" : "").png"
         try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out + "/" + name))
