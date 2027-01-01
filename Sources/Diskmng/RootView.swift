@@ -13,9 +13,9 @@ struct RootView: View {
             ) { section in
                 SidebarLabel(section: section).tag(section)
             }
-            .environment(\.sidebarRowSize, .large)
+            .environment(\.sidebarRowSize, .medium)
             .safeAreaInset(edge: .bottom, spacing: 0) { developerRow }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 220)
+            .navigationSplitViewColumnWidth(min: 150, ideal: 190)
         } detail: {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -126,7 +126,7 @@ struct RootView: View {
     }
 }
 
-/// システム設定のような、色の付いた角丸のアイコンと大きめの文字
+/// システム設定と同じ大きさの文字と、色の付いた角丸のアイコン
 struct SidebarLabel: View {
     @Environment(AppModel.self) private var model
     let section: Section
@@ -147,22 +147,22 @@ struct SidebarLabel: View {
     @ViewBuilder private var icon: some View {
         if section == .apps {
             // システムのアイコンは周りに余白があるので、少し大きく描いて他と揃える
-            Image(nsImage: Self.appStore).resizable().frame(width: 32, height: 32).frame(width: 26, height: 26)
+            Image(nsImage: Self.appStore).resizable().frame(width: 25, height: 25).frame(width: 20, height: 20)
         } else {
             Image(systemName: section.symbol)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 20, height: 20)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
     }
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 7) {
             icon.accessibilityHidden(true)
-            Text(section.rawValue).font(.system(size: 15))
+            Text(section.rawValue).font(.system(size: 13))
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 1)
     }
 }
 
