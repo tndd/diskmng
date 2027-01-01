@@ -5,12 +5,9 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // 柱は細く、畳む必要がないので、いつも出しておく
-        NavigationSplitView(columnVisibility: .constant(.all)) {
+        // 標準のサイドバーは 180 より細くできないので、柱は自前で置く
+        HStack(spacing: 0) {
             SectionRail()
-                .navigationSplitViewColumnWidth(SectionRail.width)
-                .toolbar(removing: .sidebarToggle)
-        } detail: {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(.smooth(duration: 0.5), value: isBuilding)

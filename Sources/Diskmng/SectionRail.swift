@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 画面を切り替える、左の細い柱。記号の下に短い名前を添える
@@ -17,7 +18,10 @@ struct SectionRail: View {
         .padding(.horizontal, 8)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: Self.width)
+        .frame(maxHeight: .infinity)
+        .background { SidebarMaterial().ignoresSafeArea() }
+        .overlay(alignment: .trailing) { Divider().ignoresSafeArea() }
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -34,6 +38,18 @@ struct SectionRail: View {
         model.section = all[now + step]
         return .handled
     }
+}
+
+/// 標準のサイドバーと同じ、後ろが透ける地
+private struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 private struct RailButton: View {
