@@ -6,41 +6,25 @@ struct HoldingsBoard: View {
     enum Order: String, CaseIterable { case size = "大きい順", up = "増えた順", down = "減った順" }
 
     @Environment(AppModel.self) private var model
-    @State private var holdings: [Holding]?
-    @State private var since: Date?
     @State private var order = Order.size
     @State private var hovered: String?
     @State private var all = false
 
+    let holdings: [Holding]
+    let since: Date?
+
     private static let short = 10
 
     var body: some View {
-        let list = holdings ?? []
         Card {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("銘柄ボード").font(.title2.bold())
-                    Text(since.map { "面積が大きさ、色が \($0.formatted(date: .numeric, time: .shortened)) からの増減です" }
-                         ?? "スキャンを重ねると、増減の色が付きます").foregroundStyle(.secondary)
-                }
+                Text("銘柄ボード").font(.title2.bold())
                 Spacer()
-                scale
+                if since != nil { scale }
             }
-            if holdings == nil {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 320)
-            } else {
-                map(list).frame(height: 340).padding(.vertical, 6)
-                HStack {
-                    PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
-                    Spacer()
-                }
-                table(list)
-            }
-        }
-        .task(id: model.tree.map(ObjectIdentifier.init)) {
-            let found = await model.holdings()
-            holdings = found.holdings
-            since = found.since
+            map(holdings).frame(height: 340).padding(.vertical, 6)
+            PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
+            table(holdings)
         }
     }
 
@@ -156,7 +140,7 @@ struct HoldingsBoard: View {
     private func row(_ item: Holding) -> some View {
         HStack(spacing: 12) {
             IconTile(symbol: item.isFile ? FileKind(name: item.title).symbol : "folder",
-                     color: model.theme.mark(model.colorIndex(item.path)), size: 28)
+                     color: model.theme.mark(model.colors.index(item.path)), size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary)

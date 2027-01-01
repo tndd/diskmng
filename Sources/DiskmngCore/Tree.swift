@@ -53,6 +53,13 @@ public final class DirNode: @unchecked Sendable {
     public var modified: Int64 = 0
     public var unreadableCount = 0
 
+    /// 記録の中での行の番号。まだ保存していなければ 0
+    var rowID: Int64 = 0
+    /// 保存した後に、このフォルダ直下の値が変わったか
+    var dirty = true
+    /// この木を保存した時の記録の番号(ルートだけが持つ)。差分だけを書いてよいかの確認に使う
+    var savedAs: Int64 = 0
+
     public init(name: String, parent: DirNode? = nil) {
         self.name = name
         self.parent = parent
@@ -120,6 +127,9 @@ public final class DirNode: @unchecked Sendable {
         node.recent = recent
         node.modified = modified
         node.unreadableCount = unreadableCount
+        node.rowID = rowID
+        node.dirty = dirty
+        node.savedAs = savedAs
         node.children = children.map { $0.copy(parent: node) }
         return node
     }
@@ -146,13 +156,18 @@ public final class DirNode: @unchecked Sendable {
         let tree = copy()
         // 対象がディスク全体の時、削除の記録にはデータボリュームの接頭辞がないことがある
         let prefix = tree.path == Paths.dataVolume ? Paths.dataVolume : ""
+        var changed: [ObjectIdentifier: DirNode] = [:]
         for item in removed {
             let path = item.path.hasPrefix(prefix) ? item.path : prefix + item.path
             let name = (path as NSString).lastPathComponent
             guard let folder = tree.node(at: (path as NSString).deletingLastPathComponent) else { continue }
             if let index = folder.children.firstIndex(where: { $0.name == name }) {
                 folder.children.remove(at: index)
-            } else if let index = folder.links.firstIndex(where: { $0.name == name }) {
+                continue
+            }
+            changed[ObjectIdentifier(folder)] = folder
+            folder.dirty = true
+            if let index = folder.links.firstIndex(where: { $0.name == name }) {
                 folder.links.remove(at: index)
                 folder.ownFiles = max(0, folder.ownFiles - 1)
             } else if folder.ownFiles > 0 {
@@ -163,6 +178,12 @@ public final class DirNode: @unchecked Sendable {
                 folder.ownSize = max(0, folder.ownSize - size)
                 folder.ownFiles -= 1
             }
+        }
+        // 一番新しいファイルを消した後に、更新日が残らないようにする。走査した後の変化は、ここでは取り込まない
+        for folder in changed.values {
+            guard let entries = Listing.entries(at: folder.path) else { continue }
+            folder.ownModified = entries.filter { !$0.isDirectory && $0.modified <= folder.ownModified }
+                .map(\.modified).max() ?? 0
         }
         tree.aggregate()
         return tree

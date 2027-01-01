@@ -150,6 +150,7 @@ public final class DiskScanner: @unchecked Sendable {
     /// node 直下だけを読み、node 自身の値と子の一覧を埋める。走査すべき子を返す
     @discardableResult
     public func read(_ node: DirNode, bucket: Int? = nil) -> [DirNode] {
+        node.dirty = true
         node.ownSize = 0
         node.ownFiles = 0
         node.ownRecent = 0

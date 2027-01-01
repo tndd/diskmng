@@ -58,9 +58,11 @@ extension Safety {
 /// 色だけに頼らず、記号と文字も付ける
 struct SafetyBadge: View {
     let level: Safety
+    /// 「要確認 2件」のように数を添える
+    var count: Int?
     var body: some View {
         let color = level == .unknown ? Color.secondary : Palette.safety(level)
-        Label(level.rawValue, systemImage: level.symbol)
+        Label(level.rawValue + (count.map { " \($0)件" } ?? ""), systemImage: level.symbol)
             .font(.caption.weight(.medium))
             .foregroundStyle(color)
             .padding(.horizontal, 8).padding(.vertical, 3)
@@ -102,4 +104,9 @@ func dateText(_ time: Int64) -> String {
 /// 「3か月前」のような、ざっくりした古さ
 func ageText(_ time: Int64) -> String {
     time > 0 ? Date(timeIntervalSince1970: TimeInterval(time)).formatted(.relative(presentation: .numeric)) : "—"
+}
+
+/// 「3時間」「2日間」のような期間
+func spanText(_ interval: TimeInterval) -> String {
+    interval < 2 * 86_400 ? "\(Int((interval / 3600).rounded()))時間" : "\(Int((interval / 86_400).rounded()))日間"
 }

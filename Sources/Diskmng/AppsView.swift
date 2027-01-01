@@ -3,41 +3,36 @@ import DiskmngCore
 import SwiftUI
 
 struct AppsView: View {
-    enum Page: String, CaseIterable { case installed = "アプリ", leftovers = "残骸" }
     enum Order: String, CaseIterable { case size = "大きい順", used = "眠っている順", name = "名前順" }
 
     @Environment(AppModel.self) private var model
-    @State private var page = Page.installed
     @State private var order = Order.size
     @State private var search = ""
     @State private var sleepingOnly = false
     @State private var showSystem = false
-    @State private var selected: AppInfo.ID?
-    @State private var related: [RelatedFile] = []
-    @State private var leftovers: [RelatedFile] = []
-    @State private var checked = Set<String>()
-    @State private var searching = false
-    @State private var confirm = false
+
+    private var library: AppLibrary { model.library }
 
     var body: some View {
+        @Bindable var library = model.library
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                PillPicker(selection: $page, options: Page.allCases.map { ($0, $0.rawValue) })
-                if page == .installed {
+                PillPicker(selection: $library.showsLeftovers, options: [(false, "アプリ"), (true, "残骸")])
+                if !library.showsLeftovers {
                     SearchField(prompt: "アプリを探す", text: $search).frame(maxWidth: 220)
                 }
                 Spacer()
-                if searching || model.isLoadingApps { ProgressView().controlSize(.small) }
-                if page == .installed {
+                if library.isLoading || library.showsLeftovers && library.leftovers == nil { Orbit() }
+                if !library.showsLeftovers {
                     PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
                 }
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
-            if page == .installed {
+            if !library.showsLeftovers {
                 chips
                 HStack(spacing: 0) {
                     launchpad
-                    if selected != nil {
+                    if library.current != nil {
                         detail
                             .frame(width: 340)
                             .frame(maxHeight: .infinity)
@@ -45,7 +40,8 @@ struct AppsView: View {
                             .overlay {
                                 RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08))
                             }
-                            .padding([.trailing, .bottom], 12)
+                            .padding(.trailing, 12)
+                            .padding(.bottom, library.checked.isEmpty && model.lastRemoval == nil ? 12 : 84)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
@@ -54,18 +50,7 @@ struct AppsView: View {
                 leftoverList
             }
         }
-        .task { await model.loadApps() }
-        .onChange(of: page) {
-            checked = []
-            selected = nil
-            if page == .leftovers { Task { await loadLeftovers() } }
-        }
-        .onChange(of: selected) { Task { await loadRelated() } }
-        .confirmationDialog("\(checked.count)項目をゴミ箱に入れますか?", isPresented: $confirm) {
-            Button("ゴミ箱に入れる", role: .destructive) { Task { await uninstall() } }
-        } message: {
-            Text("ゴミ箱を空にするまでは元に戻せます。")
-        }
+        .task { await library.load() }
     }
 
     /// 半年以上使っていないアプリ。使った記録がないものは、分からないので含めない
@@ -73,27 +58,25 @@ struct AppsView: View {
         app.lastUsed.map { -$0.timeIntervalSinceNow > Double(Cleanup.staleAge) } ?? false
     }
 
-    private var visible: [AppInfo] { model.apps.filter { showSystem || !$0.isSystem } }
+    private var visible: [AppInfo] { library.apps.filter { showSystem || !$0.isSystem } }
 
     private var sorted: [AppInfo] {
         let apps = visible.filter {
             (!sleepingOnly || isSleeping($0)) && (search.isEmpty || $0.name.localizedStandardContains(search))
         }
         return switch order {
-        case .size: apps.sorted { total($0) > total($1) }
+        case .size: apps.sorted { library.total($0) > library.total($1) }
         case .used: apps.sorted { ($0.lastUsed ?? .distantFuture) < ($1.lastUsed ?? .distantFuture) }
         case .name: apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
     }
-
-    private func total(_ app: AppInfo) -> Int64 { app.size + (model.appData[app.id] ?? 0) }
 
     private var chips: some View {
         let sleeping = visible.filter(isSleeping)
         return HStack(spacing: 8) {
             if !sleeping.isEmpty || sleepingOnly {
                 FilterChip(title: "💤 眠っているアプリ", detail: "\(sleeping.count)個・"
-                           + ByteFormat.string(sleeping.reduce(0) { $0 + total($1) }), on: sleepingOnly) {
+                           + ByteFormat.string(sleeping.reduce(0) { $0 + library.total($1) }), on: sleepingOnly) {
                     withAnimation(.smooth) { sleepingOnly.toggle() }
                 }
             }
@@ -108,20 +91,21 @@ struct AppsView: View {
         return ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 8)], spacing: 14) {
                 ForEach(apps) { app in
-                    AppTile(app: app, size: total(app), measured: model.appData[app.id] != nil,
-                            sleeping: isSleeping(app), selected: selected == app.id) {
+                    AppTile(app: app, size: library.total(app), measured: library.data[app.id] != nil,
+                            sleeping: isSleeping(app), selected: library.selected == app.id) {
                         withAnimation(.spring(duration: 0.35, bounce: 0.2)) {
-                            selected = selected == app.id ? nil : app.id
+                            library.select(library.selected == app.id ? nil : app.id)
                         }
                     }
-                    .contextMenu { ItemMenu(paths: [app.path]) }
+                    .contextMenu { Button("Finder で表示", systemImage: "folder") { model.showInFinder([app.path]) } }
                 }
             }
             .padding(20)
             .animation(.smooth(duration: 0.35), value: apps.map(\.id))
+            BarSpace(section: .apps)
         }
         .overlay {
-            if apps.isEmpty && !model.isLoadingApps {
+            if apps.isEmpty && !library.isLoading {
                 EmptyNote(symbol: "sparkles", title: "該当するアプリはありません")
             }
         }
@@ -137,10 +121,10 @@ struct AppsView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if let app = model.apps.first(where: { $0.id == selected }) {
+        if let app = library.current {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 12) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 60, height: 60)
+                    Image(nsImage: AppIcon.image(app.path)).resizable().frame(width: 60, height: 60)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.name).font(.title3.bold())
                         Text(app.lastUsed.map { "\($0.formatted(.relative(presentation: .numeric)))に使用" }
@@ -153,46 +137,47 @@ struct AppsView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Button("閉じる", systemImage: "xmark.circle.fill") { withAnimation(.smooth) { selected = nil } }
+                    Button("閉じる", systemImage: "xmark.circle.fill") { withAnimation(.smooth) { library.select(nil) } }
                         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
                 }
                 .padding(16)
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         toggle(path: app.path, size: app.size, note: "アプリ本体")
-                        ForEach(related) { file in
-                            toggle(path: file.path, size: file.size, note: file.confidence.rawValue)
+                        if library.isFinding { GhostRows(count: 3).transition(.opacity) }
+                        ForEach(library.related) { file in
+                            toggle(path: file.path, size: file.size, note: file.confidence.rawValue).transition(.row)
                         }
                     }
                     .padding(.horizontal, 16)
+                    .padding(.bottom, 16)
                 }
-                footer(disabled: app.isSystem)
+                .disabled(app.isSystem)
             }
-        } else {
-            EmptyNote(symbol: "square.grid.2x2", title: "アプリを選んでください", note: "一緒に消せる関連ファイルも表示します。")
         }
     }
 
     private var leftoverList: some View {
         VStack(spacing: 0) {
-            Text("対応するアプリが見つからないデータです。コマンドラインの道具が使っている場合もあるので、確認してから削除してください。")
-                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 12)
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    ForEach(leftovers) { file in toggle(path: file.path, size: file.size, note: "要確認") }
+                    if library.leftovers == nil { GhostRows().transition(.opacity) }
+                    ForEach(library.leftovers ?? []) { file in
+                        toggle(path: file.path, size: file.size, note: "要確認").transition(.row)
+                    }
                 }
                 .padding(.horizontal, 16)
+                BarSpace(section: .apps)
             }
-            footer(disabled: false)
         }
     }
 
     private func toggle(path: String, size: Int64, note: String) -> some View {
-        RowSurface(selected: checked.contains(path)) {
+        RowSurface(selected: library.checked.contains(path)) {
             HStack(spacing: 10) {
                 Toggle(isOn: Binding(
-                    get: { checked.contains(path) },
-                    set: { if $0 { checked.insert(path) } else { checked.remove(path) } })
+                    get: { library.checked.contains(path) },
+                    set: { if $0 { library.checked.insert(path) } else { library.checked.remove(path) } })
                 ) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -214,52 +199,6 @@ struct AppsView: View {
         .contextMenu { Button("Finder で表示") { model.showInFinder([path]) } }
     }
 
-    private func footer(disabled: Bool) -> some View {
-        HStack {
-            Spacer()
-            Button("選んだものをゴミ箱へ…") { confirm = true }
-                .buttonStyle(PillStyle(prominent: true))
-                .disabled(disabled || checked.isEmpty)
-        }
-        .padding(12)
-    }
-
-    private func loadRelated() async {
-        related = []
-        checked = []
-        guard let app = model.apps.first(where: { $0.id == selected }) else { return }
-        let found = await Task.detached { AppCatalog().relatedFiles(for: app) }.value
-        guard selected == app.id else { return }
-        related = found
-        if !app.isSystem { checked = Set(found.filter(\.preselected).map(\.path) + [app.path]) }
-    }
-
-    private func loadLeftovers() async {
-        searching = true
-        leftovers = await Task.detached {
-            let catalog = AppCatalog()
-            return catalog.leftovers(installed: catalog.installedIDs()) {
-                NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
-            }
-        }.value
-        searching = false
-    }
-
-    private func uninstall() async {
-        if let app = model.apps.first(where: { $0.id == selected }),
-           !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty {
-            model.message = "\(app.name) を終了してから削除してください"
-            return
-        }
-        let known = Dictionary((related + leftovers).map { ($0.path, $0.size) }, uniquingKeysWith: { a, _ in a })
-        let targets = checked.compactMap { path in
-            CartItem(path: path, size: known[path] ?? model.apps.first { $0.path == path }?.size ?? 0)
-        }
-        await model.remove(targets, permanently: false)
-        checked = []
-        selected = nil
-        if page == .leftovers { await loadLeftovers() } else { withAnimation(.smooth) { model.forgetMissingApps() } }
-    }
 }
 
 /// Launchpad のように並べるアプリ1つ分
@@ -276,7 +215,7 @@ struct AppTile: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable()
+                Image(nsImage: AppIcon.image(app.path)).resizable()
                     .frame(width: 72, height: 72)
                     .saturation(sleeping ? 0.45 : 1)
                     .opacity(sleeping ? 0.8 : 1)

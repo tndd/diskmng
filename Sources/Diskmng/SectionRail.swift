@@ -11,9 +11,8 @@ struct SectionRail: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            ForEach(Section.allCases.filter { $0 != .developer }) { RailButton(section: $0) }
+            ForEach(Section.allCases) { RailButton(section: $0) }
             Spacer(minLength: 0)
-            RailButton(section: .developer)
         }
         .padding(.horizontal, 8)
         .padding(.top, 6)
@@ -92,7 +91,7 @@ struct SectionGlyph: View {
         let line = line.applying(fit), point = point.applying(fit)
         ZStack {
             line.stroke(style: style)
-            if section != .developer { point.fill(.tint) }
+            point.fill(.tint)
             point.stroke(.tint, style: style)
         }
         .frame(width: size, height: size)
@@ -103,10 +102,6 @@ struct SectionGlyph: View {
 
     private func box(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat, _ radius: CGFloat) -> Path {
         Path(roundedRect: CGRect(x: x, y: y, width: width, height: height), cornerRadius: radius, style: .continuous)
-    }
-
-    private func polyline(_ points: [(CGFloat, CGFloat)]) -> Path {
-        Path { $0.addLines(points.map { CGPoint(x: $0.0, y: $0.1) }) }
     }
 
     /// 線で描く部分
@@ -139,9 +134,6 @@ struct SectionGlyph: View {
         case .growth:
             path.addPath(box(3, 12, 3, 5, 1.3))
             path.addPath(box(8.5, 8, 3, 9, 1.3))
-        case .developer:
-            path.addPath(polyline([(6.5, 6), (3, 10), (6.5, 14)]))
-            path.addPath(polyline([(13.5, 6), (17, 10), (13.5, 14)]))
         }
         return path
     }
@@ -160,7 +152,6 @@ struct SectionGlyph: View {
         case .files: box(7.5, 10, 5, 4.5, 1)
         case .apps: Path(ellipseIn: CGRect(x: 11.5, y: 3, width: 5.5, height: 5.5))
         case .growth: box(14, 3, 3, 14, 1.3)
-        case .developer: polyline([(11.3, 4.5), (8.7, 15.5)])
         }
     }
 }

@@ -13,6 +13,24 @@ public enum Motion {
     }
 }
 
+/// 概要に一行で出す、前に比べた増減と主な原因
+public struct ChangeNote: Codable, Equatable, Sendable {
+    public var interval: Double
+    public var change: Int64
+    public var cause: String?
+    public var amount: Int64
+
+    /// 比べる記録がなければ nil
+    public init?(_ report: GrowthReport, root: String, rules: SafetyRules) {
+        guard let interval = report.interval, let change = report.deltas[root] else { return nil }
+        let top = GrowthPlace.group(report.items.map { ($0.path, $0.delta) }, rules: rules).first
+        self.interval = interval
+        self.change = change
+        cause = top?.label
+        amount = top?.amount ?? 0
+    }
+}
+
 /// 概要の輪に出した内訳
 public struct CapacityLook: Codable, Equatable, Sendable {
     public var total: Int64

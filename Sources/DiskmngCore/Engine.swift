@@ -70,7 +70,8 @@ public struct Engine: Sendable {
 
         try store.save(tree, snapshot: Snapshot(
             root: root, time: start, uuid: uuid, eventID: eventID,
-            used: VolumeInfo(path: root)?.used ?? volume.used, fullScanTime: fullScanTime))
+            used: VolumeInfo(path: root)?.used ?? volume.used, fullScanTime: fullScanTime),
+            incremental: mode != .full)
         try store.thin(root: root)
         return RefreshResult(tree: tree, mode: mode, duration: Date().timeIntervalSince(start))
     }

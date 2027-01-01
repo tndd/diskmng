@@ -29,7 +29,7 @@ struct ScanningView: View {
     }
 
     private func color(_ path: String) -> Color {
-        Palette.branch(model.provisionalColor(path), theme: model.theme, depth: 0).color
+        Palette.branch(model.colors.provisional(path), theme: model.theme, depth: 0).color
     }
 
     /// 見つかった中で大きいフォルダ。順位が入れ替わりながら育つ
@@ -191,22 +191,10 @@ struct BuildingDisk: View {
 /// 変化した場所だけを調べている間の、画面下の小さな表示
 struct ScanPill: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 12) {
-            TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 1 / 30)) { timeline in
-                let turn = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: 1.6) / 1.6
-                ZStack {
-                    ForEach(0..<4) { index in
-                        Circle().trim(from: 0.02, to: 0.2)
-                            .stroke(model.theme.mark(index), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .rotationEffect(.degrees((Double(index) / 4 + turn) * 360))
-                    }
-                }
-            }
-            .frame(width: 22, height: 22)
+            Orbit(size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.status).font(.callout.bold())
                 Text(model.progress?.folder.map { Paths.short($0) } ?? " ")
@@ -222,6 +210,6 @@ struct ScanPill: View {
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
-        .padding(12)
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
     }
 }

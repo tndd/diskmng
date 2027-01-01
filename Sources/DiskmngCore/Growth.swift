@@ -32,7 +32,8 @@ public struct GrowthReport: Sendable {
     public init() {}
 
     public func perDay(_ path: String) -> Double? {
-        guard let interval, interval > 0, let delta = deltas[path] else { return nil }
+        // 短い間の増減を1日分に引き伸ばすと、実際よりずっと大きく見える
+        guard let interval, interval >= Growth.day, let delta = deltas[path] else { return nil }
         return Double(delta) / (interval / 86_400)
     }
 }
@@ -40,20 +41,23 @@ public struct GrowthReport: Sendable {
 public enum Growth {
     /// 速度の計算に使う最短の間隔
     public static let minimumInterval: TimeInterval = 3600
+    static let day: TimeInterval = 86_400
     static let reportThreshold: Int64 = 100_000_000
     static let surgeThreshold: Int64 = 1_000_000_000
 
-    public static func report(tree: DirNode, store: Store, rules: SafetyRules,
+    /// window を指定すると、その期間の最初の記録と比べる。指定しなければ、1日以上前の一番新しい記録
+    /// (なければ一番古い記録)と比べる
+    public static func report(tree: DirNode, store: Store, rules: SafetyRules, window: TimeInterval? = nil,
                               trash: TrashBin = TrashBin(),
                               isOrphan: (String) -> Bool = { _ in false }) throws -> GrowthReport {
         let root = tree.path
         var report = GrowthReport()
         let snapshots = try store.snapshots(root: root)
-        guard let current = snapshots.last,
-              let baselineIndex = snapshots.lastIndex(where: {
-                  current.time.timeIntervalSince($0.time) >= minimumInterval
-              })
-        else { return report }
+        guard let current = snapshots.last else { return report }
+        func age(_ snapshot: Snapshot) -> TimeInterval { current.time.timeIntervalSince(snapshot.time) }
+        let found = window.map { window in snapshots.firstIndex { age($0) <= window } }
+            ?? (snapshots.lastIndex { age($0) >= day } ?? snapshots.indices.first)
+        guard let baselineIndex = found, age(snapshots[baselineIndex]) >= minimumInterval else { return report }
         let baseline = snapshots[baselineIndex]
         let interval = current.time.timeIntervalSince(baseline.time)
         let days = interval / 86_400
@@ -62,15 +66,25 @@ public enum Growth {
         let base = try store.sizes(root: root, at: baseline.id)
         var removed: [String: Int64] = [:]
         for removal in try store.removals(since: baseline.time) {
-            var path = removal.path
+            // アプリの画面から消したものには、データボリュームの接頭辞がない
+            var path = root == Paths.dataVolume && !removal.path.hasPrefix(root) ? root + removal.path : removal.path
             while path.count >= root.count, path != "/" {
                 removed[path, default: 0] += removal.size
                 path = (path as NSString).deletingLastPathComponent
             }
         }
 
+        // ゴミ箱へ移した分は、元の場所から減ってゴミ箱で増える。両方を含む親では打ち消し合うので、足し戻さない
+        let bin = tree.node(at: trash.path) ?? tree.node(at: Paths.dataVolume + trash.path)
+        let binPath = bin?.path ?? ""
+        let binGrowth = max(0, (bin?.size ?? 0) - (base[binPath] ?? 0))
+
         tree.walkPaths { node, path in
-            let delta = node.size - (base[path] ?? 0) + (removed[path] ?? 0)
+            var back = removed[path] ?? 0
+            if !binPath.isEmpty, binPath.hasPrefix(path.hasSuffix("/") ? path : path + "/") {
+                back = max(0, back - binGrowth)
+            }
+            let delta = node.size - (base[path] ?? 0) + back
             // 履歴に残さない小さなフォルダは比較しない
             // 親は子より小さくならないので、親が比較の対象外なら中も対象外
             guard base[path] != nil || delta >= reportThreshold else { return false }
@@ -80,7 +94,7 @@ public enum Growth {
 
         // ゴミ箱が増えるのは利用者が捨てたからなので、気になる増え方には挙げない
         report.items = culprits(tree, deltas: report.deltas).filter { !trash.contains($0.path) }.map {
-            GrowthItem(path: $0.path, delta: $0.delta, perDay: Double($0.delta) / days)
+            GrowthItem(path: $0.path, delta: $0.delta, perDay: Double($0.delta) / max(1, days))
         }.sorted { $0.delta > $1.delta }
 
         report.anomalies = try anomalies(
@@ -123,7 +137,7 @@ public enum Growth {
             let span = String(format: "%.1f日間で +%@", days, amount)
             let path = Paths.display(item.path)
 
-            if item.delta >= surgeThreshold, pastDays > 0, let start = oldest[item.path],
+            if item.delta >= surgeThreshold, pastDays >= 1, let start = oldest[item.path],
                let end = base[item.path] {
                 let past = max(0, Double(end - start) / pastDays)
                 if item.perDay > past * 3 {
