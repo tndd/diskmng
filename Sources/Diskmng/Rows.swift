@@ -220,6 +220,27 @@ struct FilterChip: View {
     }
 }
 
+/// 画面の中で使うボタン。角を丸めた帯で、主な操作だけを強調色にする
+struct PillStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlSize) private var size
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(prominent ? .semibold : .medium)
+            .foregroundStyle(prominent ? AnyShapeStyle(.white)
+                             : configuration.role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+            .padding(.horizontal, size == .large ? 18 : 14)
+            .padding(.vertical, size == .large ? 8 : 6)
+            .background(prominent ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.09)), in: Capsule())
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
 struct SearchField: View {
     let prompt: String
     @Binding var text: String

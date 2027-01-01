@@ -184,7 +184,7 @@ struct LargeFilesView: View {
                 guard !items.isEmpty else { return }
                 Task { await model.remove(items, permanently: false) }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PillStyle(prominent: true))
         }
         .disabled(model.isBusy)
     }

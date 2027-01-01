@@ -35,7 +35,7 @@ struct DiskView: View {
                 .labelsHidden()
             }
             ToolbarItem {
-                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }
+                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }.buttonStyle(.automatic)
             }
         }
     }
@@ -397,7 +397,7 @@ struct InspectorView: View {
                         Button {
                             model.add(paths: model.selection.isEmpty ? [item.path] : model.selection.sorted())
                         } label: { Text("回収かごに入れる").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PillStyle(prominent: true))
                             .disabled(item.kind == .rest || verdict.level == .protected)
                         Button { model.showInFinder([item.path]) } label: {
                             Text("Finder で表示").frame(maxWidth: .infinity)

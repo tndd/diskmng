@@ -218,7 +218,7 @@ struct AppsView: View {
         HStack {
             Spacer()
             Button("選んだものをゴミ箱へ…") { confirm = true }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PillStyle(prominent: true))
                 .disabled(disabled || checked.isEmpty)
         }
         .padding(12)

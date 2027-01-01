@@ -161,7 +161,7 @@ struct OverviewView: View {
             Text("\(chosen.count)件を選択中 / \(ByteFormat.string(total(chosen)))").font(.headline)
             Spacer()
             PermanentMenu { confirmPermanent = true }
-            Button("ゴミ箱に入れる") { remove(permanently: false) }.buttonStyle(.borderedProminent)
+            Button("ゴミ箱に入れる") { remove(permanently: false) }.buttonStyle(PillStyle(prominent: true))
         }
         .disabled(model.isScanning)
         .confirmationDialog("\(chosen.count)件を完全に削除しますか?", isPresented: $confirmPermanent) {
@@ -375,7 +375,7 @@ struct DeveloperView: View {
                         guard !items.isEmpty else { return }
                         Task { await model.remove(items, permanently: false) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PillStyle(prominent: true))
                 }
                 .disabled(model.isBusy)
             }

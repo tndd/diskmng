@@ -11,7 +11,6 @@ struct DiskmngApp: App {
             RootView()
                 .environment(model)
                 .tint(model.theme.accent)
-                .buttonBorderShape(.capsule)
                 .frame(minWidth: 940, minHeight: 600)
                 .task { await model.start() }
         }

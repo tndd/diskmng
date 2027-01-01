@@ -27,6 +27,7 @@ struct RootView: View {
                         if model.isScanning && !isBuilding { ScanPill() }
                     }
                 }
+                .buttonStyle(PillStyle())
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
                         Menu {
@@ -193,7 +194,7 @@ struct WelcomeView: View {
             } label: {
                 Text("ディスク全体をスキャン").frame(minWidth: 220).padding(.vertical, 4)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PillStyle(prominent: true))
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
             HStack {
@@ -317,7 +318,7 @@ struct CartBar: View {
             Button("ゴミ箱に入れる") {
                 Task { await model.remove(model.cart, permanently: false) }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PillStyle(prominent: true))
         }
         .disabled(model.isScanning)
         .confirmationDialog("\(model.cart.count)項目を完全に削除しますか?", isPresented: $confirmPermanent) {
