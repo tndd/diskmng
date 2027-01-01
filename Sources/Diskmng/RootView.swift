@@ -3,46 +3,24 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @State private var isTargeted = false
 
     var body: some View {
+        @Bindable var model = model
         // 標準のサイドバーは 180 より細くできないので、柱は自前で置く
         HStack(spacing: 0) {
             SectionRail()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.smooth(duration: 0.5), value: isBuilding)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    VStack(spacing: 0) {
-                        if model.lastRemoval != nil || model.emptied != nil { RemovalBanner() }
-                        if !model.cart.isEmpty && model.section != .overview { CartBar() }
-                        if model.isScanning && !isBuilding { ScanPill() }
-                    }
-                }
+                .overlay(alignment: .bottom) { BottomBar() }
+                .overlay { if model.isSearching { SearchPalette() } }
+                .overlay { if isTargeted { DropHint() } }
                 .buttonStyle(PillStyle())
-                .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        Menu {
-                            TargetButtons()
-                        } label: {
-                            Label(targetName, systemImage: "folder")
-                        }
-                        .disabled(model.isBusy)
-                        .labelStyle(.titleAndIcon)
-                    }
-                    ToolbarItem {
-                        if model.isScanning {
-                            Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
-                        } else {
-                            Button("スキャン", systemImage: "arrow.clockwise") { model.refresh() }
-                                .labelStyle(.titleAndIcon)
-                                .help("前回から変わった場所だけを調べ直します")
-                                .disabled(model.root == nil || model.isLoading)
-                        }
-                    }
-                }
+                .toolbar { RootToolbar() }
                 .navigationTitle(model.section.rawValue)
                 .navigationSubtitle(subtitle)
         }
+        .dropDestination(for: URL.self) { urls, _ in drop(urls) } isTargeted: { isTargeted = $0 }
         .alert("diskmng", isPresented: Binding(
             get: { model.message != nil }, set: { if !$0 { model.message = nil } })
         ) { Button("OK") {} } message: { Text(model.message ?? "") }
@@ -56,12 +34,111 @@ struct RootView: View {
             Text("スキャンした後にファイルが増えたか、書き換わりました。\n"
                  + (model.changed?.items.prefix(5).map { Paths.display($0.path) }.joined(separator: "\n") ?? ""))
         }
+        .confirmationDialog("ゴミ箱を空にしますか?", isPresented: $model.confirmsEmptying) {
+            Button("ゴミ箱を空にする", role: .destructive) { Task { await model.emptyTrash() } }
+        } message: {
+            Text("以前に捨てたものも含めて、ゴミ箱の中身"
+                 + (model.trashSize.map { "(\(ByteFormat.string($0)))" } ?? "")
+                 + "をすべて完全に削除します。この操作は取り消せません。")
+        }
     }
 
     private var subtitle: String {
         guard model.tree != nil, let time = model.lastScan else { return "" }
         return "最終スキャン " + time.formatted(.relative(presentation: .named))
     }
+
+    /// アプリを落とすと、関連ファイルごと消す画面を開く。ほかのものは場所を見せる
+    private func drop(_ urls: [URL]) -> Bool {
+        guard let path = urls.first?.path else { return false }
+        if path.hasSuffix(".app") { model.showApp(path) } else { model.reveal(path: path) }
+        return true
+    }
+
+    @ViewBuilder private var content: some View {
+        // 読み込みの間も、前回の候補があれば概要はすぐに見せる
+        let ready = model.tree != nil || model.section == .apps || model.section == .overview && model.candidates != nil
+        ZStack {
+            if model.tree != nil || ready {
+                ScreenStack(blocked: !ready).opacity(model.isBuilding ? 0 : 1)
+            }
+            if model.isBuilding {
+                ScanningView().transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else if !ready {
+                if model.isLoading { ProgressView() } else { WelcomeView() }
+            }
+        }
+        .animation(.smooth(duration: 0.4), value: model.isBuilding)
+    }
+}
+
+/// 一度開いた画面を残しておき、切り替えた時に作り直さない。選択や検索、見ていた位置もそのまま残る
+private struct ScreenStack: View {
+    @Environment(AppModel.self) private var model
+    @State private var visited = Set<Section>()
+    let blocked: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                ForEach(Section.allCases) { section in
+                    let on = section == model.section && !blocked
+                    if on || visited.contains(section) {
+                        KeptScreen(on: on, size: geometry.size) { screen(section) }
+                    }
+                }
+            }
+        }
+        .onChange(of: model.section, initial: true) { _, new in visited.insert(new) }
+        // 対象を変えた時は、前の対象の画面を残さない
+        .onChange(of: model.root) { visited = [model.section] }
+    }
+
+    @ViewBuilder private func screen(_ section: Section) -> some View {
+        switch section {
+        case .overview: OverviewView()
+        case .disk: if model.tree != nil { DiskView() }
+        case .files: LargeFilesView()
+        case .apps: AppsView()
+        case .growth: if model.tree != nil { GrowthView() }
+        }
+    }
+}
+
+/// 隠れている間は大きさを変えない。ウィンドウの大きさを変えた時に、見えない画面まで並べ直さないため
+private struct KeptScreen<Content: View>: View {
+    @State private var held: CGSize?
+    let on: Bool
+    let size: CGSize
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let used = on ? size : held ?? size
+        content
+            .frame(width: used.width, height: used.height)
+            .opacity(on ? 1 : 0)
+            .allowsHitTesting(on)
+            .accessibilityHidden(!on)
+            .environment(\.isScreenVisible, on)
+            .onChange(of: used, initial: true) { held = used }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
+    }
+}
+
+private struct ScreenVisibleKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// 今見えている画面か。見えていない間は、重い集計を始めない
+    var isScreenVisible: Bool {
+        get { self[ScreenVisibleKey.self] }
+        set { self[ScreenVisibleKey.self] = newValue }
+    }
+}
+
+private struct RootToolbar: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    @AppStorage("inspector") private var inspector = true
 
     private var targetName: String {
         guard let root = model.root else { return "対象を選ぶ" }
@@ -70,32 +147,59 @@ struct RootView: View {
         return (root as NSString).lastPathComponent
     }
 
-    /// 全体を走査している間は、概要の代わりに組み上がる図を見せる。他の画面は前回の結果のまま使える
-    private var isBuilding: Bool {
-        model.isScanning && model.section != .apps
-            && (model.tree == nil || model.section == .overview && model.progress?.isWhole == true)
-    }
-
-    @ViewBuilder private var content: some View {
-        if isBuilding {
-            ScanningView().transition(.opacity.combined(with: .scale(scale: 0.96)))
-        } else if model.section == .apps {
-            AppsView()
-        } else if model.tree == nil {
-            if model.isLoading {
-                ProgressView()
-            } else {
-                WelcomeView()
+    var body: some ToolbarContent {
+        @Bindable var model = model
+        ToolbarItem(placement: .navigation) {
+            Menu {
+                TargetButtons()
+            } label: {
+                Label(targetName, systemImage: "folder")
             }
-        } else {
-            switch model.section {
-            case .overview: OverviewView()
-            case .disk: DiskView()
-            case .files: LargeFilesView()
-            case .growth: GrowthView()
-            case .apps: EmptyView()
+            .disabled(model.isBusy)
+            .labelStyle(.titleAndIcon)
+        }
+        if model.section == .disk, model.tree != nil {
+            ToolbarItem(placement: .principal) {
+                Picker("表示", selection: $model.mode) {
+                    ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
         }
+        ToolbarItem {
+            Button("検索", systemImage: "magnifyingglass") { model.isSearching = true }
+                .help("アプリ、ファイル、フォルダを探す(⌘K)")
+                .disabled(model.tree == nil)
+        }
+        ToolbarItem {
+            if model.isScanning {
+                Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
+            } else {
+                Button("スキャン", systemImage: "arrow.clockwise") { model.refresh() }
+                    .labelStyle(.titleAndIcon)
+                    .help("前回から変わった場所だけを調べ直します")
+                    .disabled(model.root == nil || model.isBusy)
+            }
+        }
+        if model.section == .disk, model.tree != nil {
+            ToolbarItem {
+                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }.buttonStyle(.automatic)
+            }
+        }
+    }
+}
+
+/// アプリを重ねている間の案内
+private struct DropHint: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        EmptyNote(symbol: "square.and.arrow.down", title: "ここに落としてください",
+                  note: "アプリなら関連ファイルごと消す準備をし、ほかのものは場所を見せます。")
+            .background(.ultraThinMaterial, in: shape)
+            .overlay { shape.strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [8, 6])) }
+            .padding(16)
+            .allowsHitTesting(false)
     }
 }
 
@@ -141,76 +245,6 @@ struct WelcomeView: View {
     }
 }
 
-/// 削除の結果。ゴミ箱に入れただけでは空きが増えないので、続きの操作をここに出す
-struct RemovalBanner: View {
-    @Environment(AppModel.self) private var model
-    @State private var confirmEmpty = false
-
-    var body: some View {
-        if let freed = model.emptied {
-            ActionBar {
-                DoneMark()
-                VStack(alignment: .leading) {
-                    Text("\(ByteFormat.string(freed)) の空きを取り戻しました").font(.headline)
-                    Text("ゴミ箱は空です").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("閉じる", systemImage: "xmark") { model.dismissRemoval() }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
-            }
-        } else if let removal = model.lastRemoval {
-            ActionBar {
-                DoneMark()
-                VStack(alignment: .leading) {
-                    Text("\(removal.count)項目(\(ByteFormat.string(removal.size)))を"
-                         + (removal.freed == nil ? "ゴミ箱に入れました" : "削除しました")).font(.headline)
-                    Text(removal.freed.map { "空き容量が \(ByteFormat.string($0)) 増えました" }
-                         ?? "ゴミ箱を空にすると、空き容量が増えます")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if removal.freed == nil {
-                    if !removal.trashed.isEmpty {
-                        Button("元に戻す") { Task { await model.undoRemoval() } }
-                    }
-                    Button("ゴミ箱を空にする…") { confirmEmpty = true }
-                        .disabled(model.trashSize == nil || model.isEmptyingTrash)
-                }
-                Button("閉じる", systemImage: "xmark") { model.dismissRemoval() }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
-            }
-            .disabled(model.isBusy)
-            .modifier(EmptyTrashDialog(isPresented: $confirmEmpty))
-        }
-    }
-}
-
-/// 終わったことを知らせる、弾むチェック
-struct DoneMark: View {
-    @State private var done = false
-
-    var body: some View {
-        Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(Palette.safety(.regenerable))
-            .symbolEffect(.bounce, value: done)
-            .onAppear { done = true }
-    }
-}
-
-struct EmptyTrashDialog: ViewModifier {
-    @Environment(AppModel.self) private var model
-    @Binding var isPresented: Bool
-
-    func body(content: Content) -> some View {
-        content.confirmationDialog("ゴミ箱を空にしますか?", isPresented: $isPresented) {
-            Button("ゴミ箱を空にする", role: .destructive) { Task { await model.emptyTrash() } }
-        } message: {
-            Text("以前に捨てたものも含めて、ゴミ箱の中身"
-                 + (model.trashSize.map { "(\(ByteFormat.string($0)))" } ?? "")
-                 + "をすべて完全に削除します。この操作は取り消せません。")
-        }
-    }
-}
-
 struct AccessNotice: View {
     var body: some View {
         GroupBox {
@@ -227,108 +261,5 @@ struct AccessNotice: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(4)
         }
-    }
-}
-
-struct CartBar: View {
-    @Environment(AppModel.self) private var model
-    @State private var showList = false
-    @State private var confirmPermanent = false
-
-    var body: some View {
-        ActionBar {
-            Image(systemName: "basket").font(.title3)
-            VStack(alignment: .leading) {
-                Text("回収かご: \(model.cart.count)項目 / \(ByteFormat.string(model.cartSize))").font(.headline)
-                Text(model.reclaimable.map { "削除で空く見込み \(ByteFormat.string($0))" } ?? "見込みを計算中")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Button("中身") { showList.toggle() }
-                .popover(isPresented: $showList) { list }
-            Spacer()
-            Button("空にする") { model.emptyCart() }
-            PermanentMenu { confirmPermanent = true }
-            Button("ゴミ箱に入れる") {
-                Task { await model.remove(model.cart, permanently: false) }
-            }
-            .buttonStyle(PillStyle(prominent: true))
-        }
-        .disabled(model.isScanning)
-        .confirmationDialog("\(model.cart.count)項目を完全に削除しますか?", isPresented: $confirmPermanent) {
-            Button("完全に削除", role: .destructive) {
-                Task { await model.remove(model.cart, permanently: true) }
-            }
-        } message: {
-            Text("この操作は取り消せません。")
-        }
-    }
-
-    private var list: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                ForEach(model.cart) { item in
-                    RowSurface {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text((item.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary)
-                                    .lineLimit(1).truncationMode(.middle)
-                            }
-                            Spacer()
-                            SafetyBadge(level: model.verdict(item.path).level)
-                            Text(ByteFormat.string(item.size)).bold().monospacedDigit()
-                            Button("外す", systemImage: "minus.circle.fill") { model.removeFromCart(item.path) }
-                                .labelStyle(.iconOnly).buttonStyle(.borderless)
-                        }
-                    }
-                }
-            }
-            .padding(12)
-        }
-        .frame(width: 540, height: 340)
-    }
-}
-
-/// 取り消せない操作は、隣のボタンと押し間違えないようにメニューの中に置く
-struct PermanentMenu: View {
-    let action: () -> Void
-
-    var body: some View {
-        Menu("その他の操作", systemImage: "ellipsis.circle") {
-            Button("完全に削除…", role: .destructive, action: action)
-        }
-        .labelStyle(.iconOnly)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-    }
-}
-
-/// 画面下の操作の帯。macOS 26 以降は浮かぶガラス、それより前は下に固定した帯
-struct ActionBar<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            HStack(spacing: 12) { content }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
-                .padding(12)
-        } else {
-            fixed
-        }
-        #else
-        fixed
-        #endif
-    }
-
-    private var fixed: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 12) { content }.padding(12)
-        }
-        .background(.bar)
     }
 }

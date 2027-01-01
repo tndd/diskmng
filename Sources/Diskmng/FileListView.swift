@@ -8,7 +8,6 @@ struct FileListView: View {
         var depth: Int
         var share: Double
         var rate: Double
-        var safety: Safety
         var id: String { item.id }
         var name: String { item.name }
         var size: Int64 { item.size }
@@ -44,8 +43,7 @@ struct FileListView: View {
             }
             let level = sort(shown.map { item in
                 Row(item: item, depth: depth, share: total > 0 ? Double(item.size) / Double(total) : 0,
-                    rate: model.report.perDay(item.path) ?? 0,
-                    safety: model.verdict(item.path).level)
+                    rate: model.report.perDay(item.path) ?? 0)
             })
             for row in level {
                 result.append(row)
@@ -81,6 +79,8 @@ struct FileListView: View {
 
     private func line(_ row: Row) -> some View {
         let folder = row.item.kind == .folder
+        // 判定はディスクを読むので、見えている行だけで行う
+        let safety = row.item.kind == .rest ? Safety.unknown : model.verdict(row.item.path).level
         let color = model.fill(for: row.item, depth: 0).mark
         return HStack(spacing: 10) {
             Button {
@@ -103,7 +103,7 @@ struct FileListView: View {
             if row.rate > 1_000_000 {
                 Text(rateText(row.rate)).font(.caption).foregroundStyle(.orange).monospacedDigit().fixedSize()
             }
-            if row.safety != .unknown { SafetyBadge(level: row.safety) }
+            if safety != .unknown { SafetyBadge(level: safety) }
             SizeBar(share: row.share, color: color).frame(width: 70)
                 .help(row.share.formatted(.percent.precision(.fractionLength(1))))
             Text(ByteFormat.string(row.size)).fontWeight(.medium).monospacedDigit().frame(width: 76, alignment: .trailing)

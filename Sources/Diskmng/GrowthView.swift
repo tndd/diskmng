@@ -2,52 +2,81 @@ import Charts
 import DiskmngCore
 import SwiftUI
 
+/// 「増加」の画面で比べる期間。どの図も同じ期間にする
+enum GrowthSpan: String, CaseIterable {
+    case week = "7日", month = "30日", all = "すべて"
+    var days: Int? {
+        switch self {
+        case .week: 7
+        case .month: 30
+        case .all: nil
+        }
+    }
+}
+
+/// 「増加」の画面に出すもの
+struct GrowthData: Sendable {
+    var days: [UsageDay] = []
+    var holdings: [Holding] = []
+    /// 比べた時点と、そこからの長さ。比べられる記録がなければ nil
+    var since: Date?
+    var interval: TimeInterval?
+    /// 増えた場所。比べられる記録がなければ、直近7日に作られたファイルからの推定
+    var places: [GrowthPlace] = []
+}
+
 struct GrowthView: View {
+    private struct Key: Equatable {
+        var tree: ObjectIdentifier?
+        var span: GrowthSpan
+        var visible: Bool
+    }
+
     @Environment(AppModel.self) private var model
+    @Environment(\.isScreenVisible) private var visible
+    @State private var span = GrowthSpan.week
+    @State private var data: GrowthData?
+    /// 今の data を集めた時の条件
+    @State private var loaded: Key?
     @State private var writers: [Writer]?
     @State private var sampling = false
 
-    /// 記録がない間の推定。直近7日に作られたファイルが集まる場所
-    private var estimates: [DirNode] {
-        guard let tree = model.tree else { return [] }
-        var result: [DirNode] = []
-        func visit(_ node: DirNode) {
-            guard node.recent >= 100_000_000 else { return }
-            let heavy = node.children.filter { $0.recent >= 100_000_000 }
-            if Double(heavy.reduce(0) { $0 + $1.recent }) >= Double(node.recent) * 0.8 {
-                heavy.forEach(visit)
-            } else {
-                result.append(node)
-            }
-        }
-        visit(tree)
-        return Array(result.sorted { $0.recent > $1.recent }.prefix(20))
-    }
+    private var key: Key { Key(tree: model.tree.map(ObjectIdentifier.init), span: span, visible: visible) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                UsageChart()
-                HoldingsBoard()
-                GrowthBreakdown(places: places, note: note)
-                processes
+                HStack(spacing: 10) {
+                    PillPicker(selection: $span, options: GrowthSpan.allCases.map { ($0, $0.rawValue) })
+                    if let since = data?.since {
+                        Text("\(since.formatted(date: .numeric, time: .shortened)) の記録と比べています")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                if let data {
+                    GrowthBreakdown(places: data.places, note: data.interval.map { "この\(spanText($0))で増えた分" }
+                                    ?? "直近7日に作られたファイルからの推定です")
+                    UsageChart(days: data.days)
+                    HoldingsBoard(holdings: data.holdings, since: data.since)
+                    processes
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 320)
+                }
             }
             .frame(maxWidth: 820)
             .padding(24)
             .frame(maxWidth: .infinity)
         }
-    }
-
-    /// 増えた場所。比べられる記録がなければ推定を使う
-    private var places: [GrowthPlace] {
-        GrowthPlace.group(model.report.interval == nil ? estimates.map { ($0.path, $0.recent) }
-                          : model.report.items.map { ($0.path, $0.delta) }, rules: model.rules)
-    }
-
-    private var note: String {
-        guard let interval = model.report.interval else { return "直近7日に作られたファイルからの推定です" }
-        return interval < 2 * 86_400 ? "この\(Int((interval / 3600).rounded()))時間で増えた分"
-            : "この\(Int((interval / 86_400).rounded()))日間で増えた分"
+        .task(id: key) {
+            // 見えていない間は集めず、次に開いた時に集める
+            guard visible, loaded != key else { return }
+            let key = key
+            let found = await model.growth(span)
+            guard !Task.isCancelled else { return }
+            data = found
+            loaded = key
+        }
     }
 
     private var processes: some View {
@@ -87,29 +116,11 @@ struct GrowthView: View {
 
 /// 1日ごとの使用量の傾向。マウスを重ねると、その日の値を出す
 struct UsageChart: View {
-    enum Span: String, CaseIterable {
-        case week = "7日", month = "30日", all = "すべて"
-        var days: Int? {
-            switch self {
-            case .week: 7
-            case .month: 30
-            case .all: nil
-            }
-        }
-    }
-
     @Environment(AppModel.self) private var model
-    @State private var history: [UsageDay]?
-    @State private var span = Span.month
     @State private var pointed: Date?
-
-    private var days: [UsageDay] {
-        guard let history, let last = history.last else { return [] }
-        return span.days.map { count in history.filter { last.id - $0.id <= count } } ?? history
-    }
+    let days: [UsageDay]
 
     var body: some View {
-        let days = days
         Card {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if let first = days.first, let last = days.last, days.count > 1 {
@@ -135,7 +146,6 @@ struct UsageChart: View {
                     Text("使用量の傾向").font(.title2.bold())
                 }
                 Spacer()
-                PillPicker(selection: $span, options: Span.allCases.map { ($0, $0.rawValue) })
             }
             if days.count > 1 {
                 chart(days).frame(height: 210).padding(.top, 8)
@@ -147,8 +157,6 @@ struct UsageChart: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
-            } else if history == nil {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 VStack(spacing: 10) {
                     Text("傾向を出すには、もう一度だけ全体のスキャンが必要です。\n今あるファイルの作成日から、過去30日の動きを推定します。")
@@ -163,7 +171,6 @@ struct UsageChart: View {
                 .frame(maxWidth: .infinity, minHeight: 130)
             }
         }
-        .task(id: model.lastScan) { history = await model.usageDays() }
     }
 
     private func chart(_ days: [UsageDay]) -> some View {

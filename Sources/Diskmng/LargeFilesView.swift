@@ -26,87 +26,75 @@ extension FileKind {
     }
 }
 
-/// 走査で見つけた 50MB 以上のファイルを、場所に関係なく並べる
-struct LargeFilesView: View {
+/// 「大きなファイル」の並べ替えと絞り込み
+struct FileFilter: Equatable {
     enum Order: String, CaseIterable { case size = "大きい順", old = "古い順", name = "名前順" }
+    var search = ""
+    var oldOnly = false
+    var kind: FileKind?
+    var order = Order.size
+}
 
-    @Environment(AppModel.self) private var model
-    /// 全フォルダを調べるので、画面とは別のスレッドで集める
-    @State private var files: [LargeFile]?
-    @State private var search = ""
-    @State private var oldOnly = false
-    @State private var kind: FileKind?
-    @State private var order = Order.size
-    @State private var selection = Set<String>()
-    @State private var preview: URL?
-
+extension AppModel {
     /// 種類で絞る前の一覧。種類ごとの合計にも使う
-    private var matched: [LargeFile] {
-        let limit = Int64(Date().timeIntervalSince1970) - Cleanup.staleAge
-        return (files ?? []).filter { file in
-            (!oldOnly || file.modified < limit) && (search.isEmpty || file.title.localizedStandardContains(search)
+    var matchedFiles: [LargeFile] {
+        let limit = Int64(Date().timeIntervalSince1970) - Cleanup.staleAge, search = fileFilter.search
+        return (largeFiles ?? []).filter { file in
+            (!fileFilter.oldOnly || file.modified < limit) && (search.isEmpty || file.title.localizedStandardContains(search)
                 || Paths.display(file.paths[0]).localizedStandardContains(search))
         }
     }
 
-    private func sorted(_ list: [LargeFile]) -> [LargeFile] {
-        switch order {
+    /// 画面に出ている一覧
+    var visibleFiles: [LargeFile] {
+        let list = matchedFiles.filter { fileFilter.kind == nil || $0.kind == fileFilter.kind }
+        return switch fileFilter.order {
         case .size: list
         case .old: list.sorted { $0.modified < $1.modified }
         case .name: list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
     }
+}
+
+/// 走査で見つけた 50MB 以上のファイルを、場所に関係なく並べる
+struct LargeFilesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var preview: URL?
 
     private func total(_ list: [LargeFile]) -> Int64 { list.reduce(0) { $0 + $1.size } }
 
     var body: some View {
-        let matched = matched
-        let list = sorted(kind == nil ? matched : matched.filter { $0.kind == kind })
+        @Bindable var model = model
+        let list = model.visibleFiles
         let largest = Double(list.map(\.size).max() ?? 1)
-        // 絞り込みで見えなくなったものは、消す対象にしない
-        let chosen = list.filter { selection.contains($0.id) }
         VStack(spacing: 0) {
-            header(matched)
-            if files == nil {
+            header(model.matchedFiles)
+            if model.largeFiles == nil {
                 ProgressView().frame(maxHeight: .infinity)
             } else if list.isEmpty {
                 EmptyNote(symbol: "sparkles", title: "該当するファイルはありません",
                           note: "ホームの中の 50MB 以上のファイルが対象です。")
             } else {
-                CardList(items: list, selection: $selection,
+                CardList(items: list, selection: $model.fileSelection,
                          preview: { preview = URL(fileURLWithPath: $0.paths[0]) },
                          paths: \.paths) { row($0, largest: largest) }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !chosen.isEmpty { bar(chosen) }
-        }
         .quickLookPreview($preview)
-        .task(id: model.tree.map(ObjectIdentifier.init)) {
-            guard let tree = model.tree else { return }
-            let rules = model.rules
-            let found = await Task.detached {
-                LargeFile.group(Cleanup.largeFiles(tree, rules: rules) { FileManager.default.fileExists(atPath: $0) }) {
-                    var st = stat()
-                    return lstat($0, &st) == 0 ? Int64(st.st_blocks) * 512 : nil
-                }
-            }.value
-            files = found
-            selection.formIntersection(found.map(\.id))
-        }
     }
 
     private func header(_ matched: [LargeFile]) -> some View {
         let groups = FileKind.allCases.map { kind in (kind, total(matched.filter { $0.kind == kind })) }
             .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
-        let all = total(matched)
+        let all = total(matched), kind = model.fileFilter.kind
+        @Bindable var model = model
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(ByteFormat.string(all)).font(.title.bold()).monospacedDigit()
                     .contentTransition(.numericText())
                 Text("\(matched.count)件の大きなファイル").foregroundStyle(.secondary)
                 Spacer()
-                PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
+                PillPicker(selection: $model.fileFilter.order, options: FileFilter.Order.allCases.map { ($0, $0.rawValue) })
             }
             GeometryReader { geometry in
                 HStack(spacing: 3) {
@@ -126,21 +114,21 @@ struct LargeFilesView: View {
                     ForEach(groups, id: \.0) { group in
                         FilterChip(title: group.0.rawValue, detail: ByteFormat.string(group.1),
                                    color: group.0.color(model.theme), on: kind == group.0) {
-                            kind = kind == group.0 ? nil : group.0
+                            model.fileFilter.kind = kind == group.0 ? nil : group.0
                         }
                     }
                 }
                 .padding(1)
             }
             HStack(spacing: 10) {
-                SearchField(prompt: "名前や場所で探す", text: $search).frame(maxWidth: 300)
-                FilterChip(title: "半年以上変更なし", on: oldOnly) { oldOnly.toggle() }
+                SearchField(prompt: "名前や場所で探す", text: $model.fileFilter.search).frame(maxWidth: 300)
+                FilterChip(title: "半年以上変更なし", on: model.fileFilter.oldOnly) { model.fileFilter.oldOnly.toggle() }
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .animation(.snappy, value: kind)
-        .animation(.snappy, value: oldOnly)
+        .animation(.snappy, value: model.fileFilter.kind)
+        .animation(.snappy, value: model.fileFilter.oldOnly)
     }
 
     private func row(_ file: LargeFile, largest: Double) -> some View {
@@ -169,23 +157,4 @@ struct LargeFilesView: View {
         }
     }
 
-    private func bar(_ chosen: [LargeFile]) -> some View {
-        ActionBar {
-            Text("\(chosen.count)件を選択中 / \(ByteFormat.string(total(chosen)))").font(.headline)
-                .contentTransition(.numericText())
-            Spacer()
-            Button("選択を解除") { selection = [] }
-            Button("かごに入れる") {
-                model.add(paths: chosen.flatMap(\.paths))
-                selection = []
-            }
-            Button("ゴミ箱に入れる") {
-                let items = model.cartItems(chosen.flatMap(\.paths))
-                guard !items.isEmpty else { return }
-                Task { await model.remove(items, permanently: false) }
-            }
-            .buttonStyle(PillStyle(prominent: true))
-        }
-        .disabled(model.isBusy)
-    }
 }

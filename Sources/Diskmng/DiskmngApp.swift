@@ -23,7 +23,10 @@ struct DiskmngApp: App {
                 .environment(model)
                 .tint(model.theme.accent)
                 .frame(minWidth: 940, minHeight: 600)
-                .task { await model.start() }
+                .task {
+                    delegate.model = model
+                    await model.start()
+                }
                 .task {
                     // 開いている間は1時間ごとに使用量だけを記録する
                     while !Task.isCancelled {
@@ -40,6 +43,7 @@ struct DiskmngApp: App {
                     .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.root == nil || model.isBusy)
             }
             CommandGroup(after: .undoRedo) {
+                Button("検索…") { model.isSearching = true }.keyboardShortcut("k").disabled(model.tree == nil)
                 Button("削除を取り消す") { Task { await model.undoRemoval() } }
                     .keyboardShortcut("z", modifiers: [.command, .option])
                     .disabled(model.isBusy || model.lastRemoval?.trashed.isEmpty != false)
@@ -56,8 +60,8 @@ struct DiskmngApp: App {
                 }
                 Divider()
                 Button("上の階層へ") { model.goUp() }.keyboardShortcut(.upArrow)
-                Button("回収かごに入れる") { model.addSelectionToCart() }
-                    .keyboardShortcut(.delete).disabled(model.selection.isEmpty)
+                Button("選んだものをゴミ箱に入れる") { Task { await model.remove(model.chosen, permanently: false) } }
+                    .keyboardShortcut(.delete).disabled(model.isBusy || model.chosen.isEmpty)
             }
         }
 
@@ -66,6 +70,19 @@ struct DiskmngApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
+
     /// ウィンドウを閉じたら、プロセスを残さない
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// 削除の途中で終わらないように、済むまで待ってから終了する
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        func isWorking() -> Bool { model?.removing != nil || model?.isEmptyingTrash == true }
+        guard isWorking() else { return .terminateNow }
+        Task {
+            while isWorking() { try? await Task.sleep(for: .milliseconds(200)) }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 }

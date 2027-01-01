@@ -4,6 +4,36 @@ import SwiftUI
 
 // 一覧の共通部品。OS 標準の表を使わず、概要のカードと同じ見た目に揃える
 
+/// 内容をひとまとまりにする、角の丸い地
+struct Card<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        VStack(alignment: .leading, spacing: 8) { content }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(scheme == .dark ? Color.white.opacity(0.06) : .white, in: shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.08)) }
+    }
+}
+
+/// 一覧の先頭に置く記号。台紙を敷かず、色だけを付ける
+struct IconTile: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 28
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.62))
+            .foregroundStyle(color)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 /// 選べる行を縦に並べる。クリック、⌘ と ⇧ を使った選択、矢印キーに対応する
 struct CardList<Element: Identifiable, Row: View>: View where Element.ID == String {
     enum Style {
@@ -85,7 +115,7 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.bottom, BottomBar.room)
             }
             .focusable()
             .focused($focused)
@@ -142,10 +172,13 @@ struct RowSurface<Content: View>: View {
 /// 丸いチェックの印
 struct CheckMark: View {
     let on: Bool
+    /// 中の一部だけを選んでいる
+    var partial = false
+    var size: CGFloat = 18
 
     var body: some View {
-        Image(systemName: on ? "checkmark.circle.fill" : "circle")
-            .font(.system(size: 18))
+        Image(systemName: !on ? "circle" : partial ? "minus.circle.fill" : "checkmark.circle.fill")
+            .font(.system(size: size))
             .symbolRenderingMode(.palette)
             .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary), .tint)
             .contentTransition(.symbolEffect(.replace))

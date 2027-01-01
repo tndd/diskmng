@@ -27,8 +27,10 @@ public final class Store: @unchecked Sendable {
     private let historyMinimum: Int64 = 10_000_000
     private let historyDelta: Int64 = 1_000_000
 
+    /// DISKMNG_STORE で変えられる。手元で試す時に、普段の記録を使わないため
     public static var defaultDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let path = ProcessInfo.processInfo.environment["DISKMNG_STORE"] { return URL(fileURLWithPath: path) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("diskmng")
     }
 

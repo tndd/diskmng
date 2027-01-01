@@ -8,13 +8,25 @@ struct DiskView: View {
     @State private var preview: URL?
 
     var body: some View {
-        @Bindable var model = model
-        VStack(spacing: 0) {
-            breadcrumb
-            switch model.mode {
-            case .treemap: TreemapView()
-            case .sunburst: SunburstView()
-            case .list: FileListView()
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                breadcrumb
+                switch model.mode {
+                case .treemap: TreemapView()
+                case .sunburst: SunburstView()
+                case .list: FileListView()
+                }
+                if model.mode != .list {
+                    // 選んだ時に帯が出ても図の大きさが変わらないように、いつも同じ高さを空けておく
+                    Text(model.mode == .treemap ? "クリックで中身を展開、ダブルクリックで移動、⌘クリックで複数を選択"
+                         : "中央をクリックで上の階層、ダブルクリックで移動、⌘クリックで複数を選択")
+                        .font(.caption).foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity).frame(height: BottomBar.room - 10)
+                }
+            }
+            if inspector {
+                Divider()
+                InspectorView(preview: $preview).frame(width: 260)
             }
         }
         .onKeyPress(.space) {
@@ -23,21 +35,6 @@ struct DiskView: View {
             return .handled
         }
         .quickLookPreview($preview)
-        .inspector(isPresented: $inspector) {
-            InspectorView(preview: $preview).inspectorColumnWidth(min: 220, ideal: 260)
-        }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("表示", selection: $model.mode) {
-                    ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
-            ToolbarItem {
-                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }.buttonStyle(.automatic)
-            }
-        }
     }
 
     private var breadcrumb: some View {
@@ -82,7 +79,7 @@ struct ItemMenu: View {
 
     var body: some View {
         if !paths.isEmpty {
-            Button("回収かごに入れる", systemImage: "basket") { model.add(paths: paths) }
+            Button("ゴミ箱に入れる", systemImage: "trash") { model.moveToTrash(paths) }.disabled(model.isBusy)
             Button("Finder で表示", systemImage: "folder") { model.showInFinder(paths) }
         }
     }
@@ -94,7 +91,7 @@ extension AppModel {
         if item.kind == .rest { return Palette.rest(depth: depth) }
         switch colorMode {
         case .branch:
-            return item.kind == .folder ? Palette.branch(colorIndex(item.path), theme: theme, depth: depth)
+            return item.kind == .folder ? Palette.branch(colors.index(item.path), theme: theme, depth: depth)
                 : Palette.rest(depth: depth)
         case .safety: return Palette.safetyFill(verdict(item.path).level, depth: depth)
         case .growth: return Palette.growthFill(report.perDay(item.path), depth: depth)
@@ -107,6 +104,11 @@ extension AppModel {
         if item.kind == .folder { text += "、フォルダ" }
         if item.kind != .rest { text += "、\(verdict(item.path).level.rawValue)" }
         return text
+    }
+
+    /// ⌘クリックで、選ぶものを増やしたり減らしたりする
+    func toggleSelection(_ id: String) {
+        if selection.remove(id) == nil { selection.insert(id) }
     }
 
     /// 図でのクリック。フォルダはダブルクリックで中に入る
@@ -152,6 +154,8 @@ struct DiagramKeys: ViewModifier {
 struct TreemapView: View {
     @Environment(AppModel.self) private var model
     @State private var hovered: String?
+    /// 直前のクリック。ダブルクリックなら、1回目の展開を取り消してそのフォルダへ移る
+    @State private var lastClick: (id: String, point: CGPoint, time: Date, unfolded: Set<String>)?
 
     /// キーボードでの展開と折りたたみ
     private func toggle(_ open: Bool, cells: [Cell]) -> Bool {
@@ -203,7 +207,16 @@ struct TreemapView: View {
 
     /// クリックで展開と折りたたみ。展開するには小さいフォルダは、そのフォルダへ移動する
     private func click(at point: CGPoint, cells: [Cell]) {
+        if let last = lastClick, -last.time.timeIntervalSinceNow < NSEvent.doubleClickInterval,
+           hypot(point.x - last.point.x, point.y - last.point.y) < 6 {
+            lastClick = nil
+            model.unfolded = last.unfolded
+            model.activate(last.id)
+            return
+        }
         guard let cell = cells.last(where: { $0.rect.contains(point) }) else { return }
+        if NSEvent.modifierFlags.contains(.command) { return model.toggleSelection(cell.item.id) }
+        lastClick = (cell.item.id, point, Date(), model.unfolded)
         model.selection = [cell.item.id]
         guard cell.item.node != nil else { return }
         if model.unfolded.remove(cell.item.id) != nil { return }
@@ -251,13 +264,11 @@ struct TreemapView: View {
                     hovered = cells.last { $0.rect.contains(point) }?.item.id
                 }
             }
-            .onTapGesture(count: 2) { if let hovered { model.activate(hovered) } }
             .simultaneousGesture(SpatialTapGesture().onEnded { click(at: $0.location, cells: cells) })
             .contextMenu { ItemMenu(paths: hovered.map { [$0] } ?? []) }
             .modifier(DiagramKeys(items: cells.map { ($0.item.id, $0.depth) }) { toggle($0, cells: cells) })
         }
         .padding([.horizontal, .bottom], 10)
-        .help("クリックで中身を展開、ダブルクリックでそのフォルダへ移動")
         .accessibilityLabel("ツリーマップの図")
     }
 }
@@ -336,6 +347,7 @@ struct SunburstView: View {
             .onTapGesture(count: 2) { if let hovered { model.activate(hovered) } }
             .simultaneousGesture(SpatialTapGesture().onEnded { value in
                 if let arc = hit(value.location, arcs: arcs, size: geometry.size) {
+                    if NSEvent.modifierFlags.contains(.command) { return model.toggleSelection(arc.item.id) }
                     model.selection = [arc.item.id]
                 } else {
                     // 中央をクリックすると上の階層へ
@@ -364,6 +376,15 @@ struct SunburstView: View {
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
     @Binding var preview: URL?
+    @State private var reclaimable: Int64?
+
+    /// 1日あたりの速度。記録の間が1日に満たない時は、その間の増減をそのまま出す
+    private func change(_ path: String) -> String {
+        if let rate = model.report.perDay(path) { return rateText(rate) }
+        guard let delta = model.report.deltas[path], let interval = model.report.interval else { return "—" }
+        if abs(delta) < 1_000_000 { return "±0" }
+        return "\(delta > 0 ? "+" : "−")\(ByteFormat.string(abs(delta)))(\(spanText(interval)))"
+    }
 
     var body: some View {
         // 何も選んでいない時は、表示中のフォルダの情報を出す
@@ -385,8 +406,11 @@ struct InspectorView: View {
                         Text(verdict.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                     Card {
-                        LabeledContent("増加速度", value: rateText(model.report.perDay(item.path)))
+                        LabeledContent(model.report.perDay(item.path) == nil ? "増減" : "増加速度", value: change(item.path))
                         LabeledContent("更新日", value: dateText(item.modified))
+                        if let reclaimable {
+                            LabeledContent("消すと空く見込み", value: ByteFormat.string(reclaimable))
+                        }
                         if let owner = AppCatalog.ownerID(of: item.path) {
                             Divider()
                             Text("持ち主(推定)").font(.caption).foregroundStyle(.secondary)
@@ -394,11 +418,6 @@ struct InspectorView: View {
                         }
                     }
                     VStack(spacing: 8) {
-                        Button {
-                            model.add(paths: model.selection.isEmpty ? [item.path] : model.selection.sorted())
-                        } label: { Text("回収かごに入れる").frame(maxWidth: .infinity) }
-                            .buttonStyle(PillStyle(prominent: true))
-                            .disabled(item.kind == .rest || verdict.level == .protected)
                         Button { model.showInFinder([item.path]) } label: {
                             Text("Finder で表示").frame(maxWidth: .infinity)
                         }
@@ -409,6 +428,14 @@ struct InspectorView: View {
                     .controlSize(.large)
                 }
                 .padding(16)
+            }
+            .task(id: item.path) {
+                // 複製(APFS クローン)は消しても空かない分がある。大きいフォルダでは調べるのに時間がかかるので出さない
+                reclaimable = nil
+                guard item.kind != .rest, (item.node?.files ?? 1) <= 20_000 else { return }
+                let path = item.path
+                let size = await Task.detached { Trash.reclaimableSize(path) }.value
+                if !Task.isCancelled { reclaimable = size }
             }
         } else {
             EmptyNote(symbol: "cursorarrow.click", title: "項目を選んでください")

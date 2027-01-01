@@ -29,7 +29,7 @@ struct ScanningView: View {
     }
 
     private func color(_ path: String) -> Color {
-        Palette.branch(model.provisionalColor(path), theme: model.theme, depth: 0).color
+        Palette.branch(model.colors.provisional(path), theme: model.theme, depth: 0).color
     }
 
     /// 見つかった中で大きいフォルダ。順位が入れ替わりながら育つ
@@ -222,6 +222,6 @@ struct ScanPill: View {
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
-        .padding(12)
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
     }
 }
