@@ -217,3 +217,37 @@ func removingAgentStopsJob() throws {
     FolderColors.assign(["d", "c", "a", "b"], to: &colors, count: 6)
     #expect(colors == ["a": 0, "b": 1, "c": 2, "d": 3])
 }
+
+private let toolRules = SafetyRules(home: "/Users/x", exists: {
+    ["/Users/x/repo/app/.git", "/Users/x/.cache/tool/src/.git", "/Users/x/a/build.gradle.kts", "/Users/x/.git",
+     "/Users/x/Library/WebKit/app/WebsiteDataStore/1/LocalStorage"].contains($0)
+})
+
+private func toolLevel(_ path: String) -> Safety { toolRules.verdict(for: path).level }
+
+@Test func largeToolDataIsJudged() {
+    // 消すと戻せないものは「要確認」
+    for path in ["~/.lmstudio/models/a/b/m.gguf", "~/Library/Group Containers/HUAQ24HBR6.dev.orbstack/data/data.img.raw",
+                 "~/.android/avd/p.avd", "~/Library/Android/sdk/system-images/android-35", "~/.android/debug.keystore", "~/.codex/worktrees/1/p",
+                 "~/.codex/archived_sessions", "~/.gemini/antigravity/brain", "~/repo/app/.claude/worktrees/w",
+                 "~/.gradle/gradle.properties", "~/.unknown-tool/data", "~/.Trash/old",
+                 "~/Library/WebKit/app/WebsiteDataStore/1/LocalStorage"] {
+        #expect(toolLevel("/Users/x" + path.dropFirst()) == .caution, "\(path)")
+    }
+    for path in ["~/Library/Android/sdk/ndk/28",
+                 "~/.gradle/wrapper/dists", "~/Library/pnpm/store/v11", "~/.pub-cache/hosted", "~/.npm/_npx",
+                 "~/a/.cxx/Debug", "~/Library/WebKit/app/WebsiteDataStore/1/NetworkCache"] {
+        #expect(toolLevel("/Users/x" + path.dropFirst()) == .regenerable, "\(path)")
+    }
+    #expect(toolLevel("/private/tmp/x") == .caution)
+    #expect(toolLevel("/Applications/A.app") == .caution)
+    #expect(toolLevel("/private/var/vm/sleepimage") == .protected)
+    #expect(toolLevel("/Users/x/other") == .unknown, "ホームの .git では全体を決めない")
+}
+
+@Test func gitFolderIsCautionExceptInsideCaches() {
+    #expect(toolLevel("/Users/x/repo/app/Sources") == .caution)
+    #expect(toolRules.verdict(for: "/Users/x/repo/app").reason.contains("Git"))
+    #expect(toolLevel("/Users/x/.cache/tool/src/file") == .regenerable)
+    #expect(toolRules.developerArtifact("/Users/x/.lmstudio/models")?.title == "LM Studio のモデル")
+}
