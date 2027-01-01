@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 ./scripts/build.sh
 TARGET=/Applications/diskmng.app
-if pgrep -f "$TARGET/Contents/MacOS/diskmng" >/dev/null; then
+if pgrep -f "^$TARGET/Contents/MacOS/diskmng" >/dev/null; then
   echo "diskmng が起動中です。終了してからもう一度実行してください" >&2
   exit 1
 fi
