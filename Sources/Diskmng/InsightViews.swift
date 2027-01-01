@@ -298,29 +298,6 @@ struct AnomalyRow: View {
     }
 }
 
-struct PathRow: View {
-    @Environment(AppModel.self) private var model
-    let path: String
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                Text(Paths.short(path)).font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-            }
-            Spacer()
-            SafetyBadge(level: model.verdict(path).level)
-            Text(detail).bold().monospacedDigit()
-            Button("場所を見る", systemImage: "arrow.right.circle") { model.reveal(path: path) }
-                .labelStyle(.iconOnly).buttonStyle(.borderless)
-        }
-        .contextMenu { ItemMenu(paths: [path]) }
-    }
-}
-
 struct DeveloperView: View {
     @Environment(AppModel.self) private var model
     @State private var oldOnly = false

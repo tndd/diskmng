@@ -154,17 +154,21 @@ import Testing
     #expect(!part.progress.isWhole)
 }
 
-@Test func bubblesFitWithoutOverlap() {
-    let area = CGRect(x: 10, y: 20, width: 600, height: 260)
-    let circles = Bubbles.layout([30, 12, 9, 9, 5, 3, 1, 0.5, 0.2], in: area)
-    for (index, circle) in circles.enumerated() {
-        #expect(area.insetBy(dx: -0.01, dy: -0.01).contains(circle))
-        for other in circles[..<index] {
-            #expect(hypot(circle.midX - other.midX, circle.midY - other.midY) >= (circle.width + other.width) / 2)
-        }
-    }
-    #expect(abs(circles[0].width / circles[1].width - (30.0 / 12).squareRoot()) < 0.001)
-    #expect(Bubbles.layout([], in: area).isEmpty)
+@Test func growthIsGroupedByKindAndProject() {
+    func kind(_ path: String) -> GrowthCategory { .of(path, rules: fakeRules) }
+    #expect(kind("/Users/x/.android/avd/P.avd/snapshots/default_boot") == .emulator)
+    #expect(kind(Paths.dataVolume + "/Users/x/repo/app/.build/debug") == .build)
+    #expect(kind("/Users/x/.lmstudio/models/a") == .model)
+    #expect(kind("/Users/x/Library/Caches/a") == .cache)
+    #expect(kind("/Users/x/Library/Application Support/a") == .app)
+    #expect(kind("/Users/x/Movies/a") == .personal)
+    #expect(kind("/Users/x/.codex/a") == .other)
+
+    let places = GrowthPlace.group([("/Users/x/repo/app/.build/debug", 300), ("/Users/x/Movies/trip", 500),
+                                    ("/Users/x/repo/app/.build/release", 400)], rules: fakeRules)
+    #expect(places.map(\.label) == ["app", "trip"])
+    #expect(places.map(\.amount) == [700, 500])
+    #expect(places[0].paths.first == "/Users/x/repo/app/.build/release")
 }
 
 @Test func labelsNameTheProject() {

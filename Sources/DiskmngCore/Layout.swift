@@ -103,36 +103,6 @@ public enum Treemap {
     }
 }
 
-public enum Bubbles {
-    /// 面積が値に比例する円を、重ならないように中央から詰めて並べ、rect に収まる大きさにする
-    public static func layout(_ values: [Double], in rect: CGRect, gap: Double = 0.04) -> [CGRect] {
-        let largest = values.max() ?? 0
-        guard largest > 0, rect.width > 0, rect.height > 0 else { return values.map { _ in .zero } }
-        // 横長の枠に合わせて、横に広がりやすくする
-        let stretch = Double(max(1, min(2.4, rect.width / rect.height)))
-        var placed: [(x: Double, y: Double, r: Double)] = []
-        for value in values {
-            let r = max(0, value / largest).squareRoot()
-            var spot = (x: 0.0, y: 0.0), step = 0
-            // 外へ向かう渦の上で、最初に空いている場所に置く
-            while placed.contains(where: { hypot($0.x - spot.x, $0.y - spot.y) < $0.r + r + gap }) {
-                step += 1
-                let turn = Double(step) * 0.35, distance = 0.012 * Double(step)
-                spot = (cos(turn) * distance * stretch, sin(turn) * distance)
-            }
-            placed.append((spot.x, spot.y, r))
-        }
-        let left = placed.map { $0.x - $0.r }.min()!, right = placed.map { $0.x + $0.r }.max()!
-        let top = placed.map { $0.y - $0.r }.min()!, bottom = placed.map { $0.y + $0.r }.max()!
-        let scale = min(Double(rect.width) / (right - left), Double(rect.height) / (bottom - top))
-        return placed.map { circle in
-            CGRect(x: Double(rect.midX) + (circle.x - circle.r - (left + right) / 2) * scale,
-                   y: Double(rect.midY) + (circle.y - circle.r - (top + bottom) / 2) * scale,
-                   width: circle.r * 2 * scale, height: circle.r * 2 * scale)
-        }
-    }
-}
-
 public struct Arc: Sendable {
     public var item: Item
     public var depth: Int

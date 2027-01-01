@@ -28,18 +28,7 @@ struct GrowthView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 UsageChart()
-                bubbles
-                if let interval = model.report.interval {
-                    list("前回からの増加", "\(String(format: "%.1f", interval / 86_400))日間の平均",
-                         empty: "100MB 以上増えた場所はありません。",
-                         model.report.items.prefix(30).map {
-                             ($0.path, $0.delta, "+\(ByteFormat.string($0.delta))(\(rateText($0.perDay)))")
-                         })
-                } else {
-                    list("直近7日に増えた量(推定)", "比べられる記録がないため、作成日から推定しています",
-                         empty: "大きく増えた場所はありません。",
-                         estimates.map { ($0.path, $0.recent, "約 \(ByteFormat.string($0.recent))") })
-                }
+                GrowthBreakdown(places: places, note: note)
                 processes
             }
             .frame(maxWidth: 820)
@@ -48,40 +37,16 @@ struct GrowthView: View {
         }
     }
 
-    /// 増えた場所と量。比べられる記録がなければ推定を使う
-    private var grown: [(path: String, amount: Int64)] {
-        model.report.interval == nil ? estimates.map { ($0.path, $0.recent) }
-            : model.report.items.map { ($0.path, $0.delta) }
+    /// 増えた場所。比べられる記録がなければ推定を使う
+    private var places: [GrowthPlace] {
+        GrowthPlace.group(model.report.interval == nil ? estimates.map { ($0.path, $0.recent) }
+                          : model.report.items.map { ($0.path, $0.delta) }, rules: model.rules)
     }
 
-    @ViewBuilder private var bubbles: some View {
-        let grown = Array(grown.prefix(14))
-        if !grown.isEmpty {
-            Card {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("ふくらんだフォルダ").font(.headline)
-                    Text("円の大きさが増えた量です。押すと場所を開きます").font(.caption).foregroundStyle(.secondary)
-                }
-                BubbleChart(items: grown)
-            }
-        }
-    }
-
-    private func list(_ title: String, _ note: String, empty: String,
-                      _ items: [(path: String, amount: Int64, detail: String)]) -> some View {
-        let largest = Double(items.map(\.amount).max() ?? 1)
-        return Card {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.headline)
-                Text(note).font(.caption).foregroundStyle(.secondary)
-            }
-            if items.isEmpty { Text(empty).foregroundStyle(.secondary) }
-            ForEach(items, id: \.path) { item in
-                Divider()
-                PathRow(path: item.path, title: Paths.label(item.path), detail: item.detail)
-                SizeBar(share: Double(item.amount) / largest, color: model.theme.mark(1))
-            }
-        }
+    private var note: String {
+        guard let interval = model.report.interval else { return "直近7日に作られたファイルからの推定です" }
+        return interval < 2 * 86_400 ? "この\(Int((interval / 3600).rounded()))時間で増えた分"
+            : "この\(Int((interval / 86_400).rounded()))日間で増えた分"
     }
 
     private var processes: some View {
@@ -163,7 +128,7 @@ struct UsageChart: View {
                 PillPicker(selection: $span, options: Span.allCases.map { ($0, $0.rawValue) })
             }
             if points.count > 1 {
-                chart(points).frame(height: 190).padding(.top, 8)
+                chart(points).frame(height: 200).padding(.top, 8)
             } else {
                 Text("スキャンを重ねると、ここに線が伸びていきます。").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 90)
@@ -175,21 +140,34 @@ struct UsageChart: View {
     private func chart(_ points: [(time: Date, used: Int64)]) -> some View {
         let values = points.map { Double($0.used) / 1e9 }
         let low = values.min()!, high = values.max()!, room = max(1, (high - low) * 0.25)
+        let whole = points.last!.time.timeIntervalSince(points[0].time)
         let near = pointed.flatMap { date in
             points.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
         }
+        // 長く記録がない間は、間の動きが分からないので点線にする
+        let gaps = Set(points.indices.dropFirst().filter {
+            points[$0].time.timeIntervalSince(points[$0 - 1].time) > max(3 * 3600, whole / 8)
+        })
         return Chart {
-            ForEach(points, id: \.time) { point in
-                LineMark(x: .value("時刻", point.time), y: .value("使用量", Double(point.used) / 1e9))
-                    .interpolationMethod(.monotone)
-                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            ForEach(points.indices, id: \.self) { index in
+                AreaMark(x: .value("時刻", points[index].time), yStart: .value("下端", low - room),
+                         yEnd: .value("使用量", values[index]))
+                    .foregroundStyle(LinearGradient(colors: [model.theme.accent.opacity(0.28), model.theme.accent.opacity(0)],
+                                                    startPoint: .top, endPoint: .bottom))
+            }
+            ForEach(points.indices.dropFirst(), id: \.self) { index in
+                ForEach([index - 1, index], id: \.self) { end in
+                    LineMark(x: .value("時刻", points[end].time), y: .value("使用量", values[end]),
+                             series: .value("区間", index))
+                }
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: gaps.contains(index) ? [1, 6] : []))
             }
             if let last = near ?? points.last {
                 if near != nil {
                     RuleMark(x: .value("時刻", last.time)).foregroundStyle(.secondary.opacity(0.4))
                 }
                 PointMark(x: .value("時刻", last.time), y: .value("使用量", Double(last.used) / 1e9))
-                    .symbolSize(90)
+                    .symbolSize(80)
                     .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                         VStack(spacing: 1) {
                             Text(ByteFormat.string(last.used)).font(.callout.bold()).monospacedDigit()
@@ -204,7 +182,7 @@ struct UsageChart: View {
             }
         }
         .foregroundStyle(model.theme.accent)
-        // 変化が読めるように、0 からではなく値の範囲に合わせる。面では塗らない
+        // 変化が読めるように、0 からではなく値の範囲に合わせる。線の下の淡い色は飾りで、量は表さない
         .chartYScale(domain: (low - room)...(high + room * 1.6))
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -230,63 +208,158 @@ struct UsageChart: View {
     }
 }
 
-/// 増えた量を、ふくらむ泡で見せる
-struct BubbleChart: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovered: String?
-    @State private var shown = false
-    let items: [(path: String, amount: Int64)]
-
-    var body: some View {
-        GeometryReader { geometry in
-            let circles = Bubbles.layout(items.map { Double($0.amount) }, in: CGRect(origin: .zero, size: geometry.size))
-            ForEach(Array(items.enumerated()), id: \.element.path) { index, item in
-                bubble(item, size: circles[index].width)
-                    .scaleEffect(shown ? (hovered == item.path ? 1.06 : 1) : 0.01)
-                    .position(x: circles[index].midX, y: circles[index].midY)
-                    .zIndex(hovered == item.path ? 1 : 0)
-                    .animation(.spring(duration: 0.3, bounce: 0.5), value: hovered)
-                    .animation(reduceMotion ? nil : .spring(duration: 0.7, bounce: 0.45).delay(Double(index) * 0.05),
-                               value: shown)
-            }
+extension GrowthCategory {
+    var symbol: String {
+        switch self {
+        case .emulator: "iphone"
+        case .build: "hammer.fill"
+        case .model: "brain"
+        case .cache: "internaldrive.fill"
+        case .app: "app.fill"
+        case .personal: "person.fill"
+        case .other: "ellipsis"
         }
-        .frame(height: 270)
-        .onAppear { shown = true }
-        // 小さい泡には文字が入らないので、重ねたものを下に書く
-        Text(hovered.flatMap { path in items.first { $0.path == path } }
-            .map { "\(Paths.short($0.path))  +\(ByteFormat.string($0.amount))" } ?? " ")
-            .font(.callout).monospacedDigit().foregroundStyle(.secondary)
-            .lineLimit(1).truncationMode(.middle)
-            .frame(maxWidth: .infinity)
     }
 
-    private func bubble(_ item: (path: String, amount: Int64), size: CGFloat) -> some View {
-        let fill = Palette.branch(model.colorIndex(item.path), theme: model.theme, depth: 0)
-        return Button { model.reveal(path: item.path) } label: {
-            ZStack {
-                Circle().fill(fill.color.gradient)
-                // 泡らしい照り
-                Circle().fill(RadialGradient(colors: [.white.opacity(0.35), .clear], center: .init(x: 0.32, y: 0.26),
-                                             startRadius: 0, endRadius: size * 0.42))
-                if size > 58 {
-                    VStack(spacing: 1) {
-                        Text(Paths.label(item.path))
-                            .font(.system(size: min(16, size / 8), weight: .semibold))
-                            .lineLimit(1).truncationMode(.middle)
-                        Text("+" + ByteFormat.string(item.amount)).font(.system(size: min(14, size / 9.5))).monospacedDigit()
-                    }
-                    .foregroundStyle(fill.ink)
-                    .padding(.horizontal, size * 0.1)
+    func color(_ theme: Theme) -> Color {
+        switch self {
+        case .build: theme.mark(0)
+        case .cache: theme.mark(1)
+        case .model: theme.mark(2)
+        case .emulator: theme.mark(3)
+        case .app: theme.mark(4)
+        case .personal: theme.mark(5)
+        case .other: .gray
+        }
+    }
+}
+
+/// 何が増やしたか。種類ごとの割合を1本の帯で見せ、押すとその場所だけに絞る
+struct GrowthBreakdown: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var picked: GrowthCategory?
+    @State private var all = false
+    /// 帯と棒が伸びる度合い
+    @State private var grown = 0.0
+    let places: [GrowthPlace]
+    let note: String
+
+    private static let short = 8
+
+    var body: some View {
+        let total = places.reduce(0) { $0 + $1.amount }
+        let kinds = GrowthCategory.allCases.map { kind in
+            (kind: kind, amount: places.filter { $0.category == kind }.reduce(0) { $0 + $1.amount })
+        }.filter { $0.amount > 0 }.sorted { $0.amount > $1.amount }
+        Card {
+            if let first = kinds.first {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("いちばん増えたのは、\(first.kind.rawValue)").font(.title2.bold())
+                    Text("\(note)。全体で +\(ByteFormat.string(total))").foregroundStyle(.secondary)
+                }
+                .padding(.bottom, 8)
+                bar(kinds, total: total)
+                legend(kinds, total: total).padding(.vertical, 8)
+                rows(largest: places.first?.amount ?? 1)
+            } else {
+                Text("大きく増えた場所はありません").font(.title2.bold())
+                Text(note).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { withAnimation(reduceMotion ? nil : .smooth(duration: 0.8)) { grown = 1 } }
+    }
+
+    private func toggle(_ kind: GrowthCategory) {
+        withAnimation(.smooth(duration: 0.3)) { picked = picked == kind ? nil : kind }
+    }
+
+    private func bar(_ kinds: [(kind: GrowthCategory, amount: Int64)], total: Int64) -> some View {
+        GeometryReader { geometry in
+            let room = geometry.size.width - CGFloat(kinds.count - 1) * 3
+            HStack(spacing: 3) {
+                ForEach(kinds, id: \.kind) { item in
+                    item.kind.color(model.theme)
+                        .opacity(picked == nil || picked == item.kind ? 1 : 0.22)
+                        .frame(width: max(4, room * Double(item.amount) / Double(max(1, total)) * grown))
+                        .onTapGesture { toggle(item.kind) }
                 }
             }
-            .frame(width: size, height: size)
-            .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { hovered = item.path } else if hovered == item.path { hovered = nil }
+        .frame(height: 30)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private func legend(_ kinds: [(kind: GrowthCategory, amount: Int64)], total: Int64) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8, alignment: .leading)], alignment: .leading,
+                  spacing: 8) {
+            ForEach(kinds, id: \.kind) { item in
+                let on = picked == item.kind, shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                Button { toggle(item.kind) } label: {
+                    HStack(spacing: 10) {
+                        IconTile(symbol: item.kind.symbol, color: item.kind.color(model.theme), size: 30)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.kind.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text("+" + ByteFormat.string(item.amount)).fontWeight(.semibold)
+                                Text((Double(item.amount) / Double(max(1, total))).formatted(.percent.precision(.fractionLength(0))))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .monospacedDigit().lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(8)
+                    .background(.primary.opacity(on ? 0.1 : 0.04), in: shape)
+                    .overlay { shape.strokeBorder(.tint.opacity(on ? 0.7 : 0), lineWidth: 1.5) }
+                    .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
         }
-        .accessibilityLabel("\(Paths.label(item.path))、\(ByteFormat.string(item.amount)) 増加")
+    }
+
+    @ViewBuilder private func rows(largest: Int64) -> some View {
+        let list = picked == nil ? places : places.filter { $0.category == picked }
+        let shown = all ? list : Array(list.prefix(Self.short))
+        VStack(spacing: 2) {
+            ForEach(shown) { place in
+                RowSurface(card: false) { row(place, largest: largest) }
+                    .onTapGesture { model.reveal(path: place.paths[0]) }
+                    .contextMenu { ItemMenu(paths: place.paths) }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { model.reveal(path: place.paths[0]) }
+                    .transition(.opacity)
+            }
+        }
+        if list.count > Self.short {
+            Button(all ? "少なく表示" : "ほか\(list.count - Self.short)件を表示") { withAnimation(.smooth) { all.toggle() } }
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func row(_ place: GrowthPlace, largest: Int64) -> some View {
+        let color = place.category.color(model.theme)
+        return HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(place.label).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text(place.paths.count > 1 ? "\(place.paths.count)か所" : Paths.short(place.paths[0]))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            GeometryReader { geometry in
+                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color)
+                    .frame(width: max(4, geometry.size.width * Double(place.amount) / Double(max(1, largest)) * grown))
+            }
+            .frame(height: 12)
+            .frame(maxWidth: 260)
+            Text("+" + ByteFormat.string(place.amount)).fontWeight(.semibold).monospacedDigit()
+                .frame(width: 84, alignment: .trailing)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+        }
+        .help(place.paths.map { Paths.short($0) }.joined(separator: "\n"))
     }
 }
