@@ -1,4 +1,4 @@
-// 濃い台紙に二重の輪のサンバーストを描き、艶を付けたアプリアイコンを作る: swift make-icon.swift <out.iconset>
+// 藍の台紙に、鉱物の色の二重の輪のサンバーストを描いたアプリアイコンを作る: swift make-icon.swift <out.iconset>
 // 寸法の根拠は docs/design.md の「アイコン」
 import AppKit
 
@@ -12,8 +12,8 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
 func mix(_ hex: Int, _ other: NSColor, _ amount: CGFloat) -> NSColor {
     rgb(hex).blended(withFraction: amount, of: other)!
 }
-let blue = 0x3A86FF, indigo = 0x6460E6, teal = 0x7CC4E0
-let green = 0x5FD068, yellow = 0xF9BB2D, pink = 0xF0506A
+// 鉱物の色(Theme.standard)を、藍の上で沈まない明るさにしたもの
+let ivory = 0xF4EBDD, malachite = 0x8FD0BF, ochre = 0xE5B46A, cinnabar = 0xE58E7C, azurite = 0xA9B6F0
 
 /// 1024 四方の座標で描く。影だけは座標の拡大縮小が効かないので、scale を掛ける
 struct Artist {
@@ -63,8 +63,8 @@ struct Artist {
         core.closeSubpath()
         let path = NSBezierPath(cgPath: core.union(core.copy(
             strokingWithWidth: round * 2, lineCap: .round, lineJoin: .round, miterLimit: 1)))
-        // 輪の周りだけを、同じ色でほんのり光らせる。台紙全体に光を敷くと、黒がにごる
-        shadow(rgb(color, 0.45), down: 0, blur: 30) {
+        // 台紙から少し浮いて見えるように、濃い藍の影を落とす
+        shadow(rgb(0x10164F, 0.5), down: 9, blur: 20) {
             rgb(color).setFill()
             path.fill()
         }
@@ -80,18 +80,20 @@ struct Artist {
     func icon() {
         let shape = NSBezierPath(roundedRect: plate, xRadius: radius, yRadius: radius)
         shadow(.black.withAlphaComponent(0.32), down: 10, blur: 24) {
-            rgb(0x24272E).setFill()
+            rgb(0x3A45B5).setFill()
             shape.fill()
         }
-        NSGradient(starting: rgb(0x3A3D45), ending: rgb(0x1D1F24))!.draw(in: shape, angle: -90)
+        NSGradient(starting: rgb(0x5362D8), ending: rgb(0x2C3694))!.draw(in: shape, angle: -90)
 
-        slice(112, 212, 0, 150, blue)
-        slice(112, 212, 150, 260, teal)
-        slice(112, 212, 260, 360, yellow)
-        slice(226, 326, 0, 90, blue)
-        slice(226, 326, 92, 130, indigo)
-        slice(226, 326, 152, 220, green)
-        slice(226, 326, 262, 312, pink)
+        rim(shape, 0.28, width: 4)
+
+        slice(112, 212, 0, 150, ivory)
+        slice(112, 212, 150, 260, malachite)
+        slice(112, 212, 260, 360, ochre)
+        slice(226, 326, 0, 90, ivory)
+        slice(226, 326, 92, 130, azurite)
+        slice(226, 326, 152, 220, malachite)
+        slice(226, 326, 262, 312, cinnabar)
     }
 }
 
