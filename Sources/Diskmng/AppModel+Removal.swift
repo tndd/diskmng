@@ -11,9 +11,11 @@ struct Chosen: Identifiable, Sendable, Equatable {
 }
 
 struct RemovalProgress {
+    enum Kind { case trash, delete, empty, restore }
+    var kind: Kind
     var done = 0
-    var total: Int
-    var permanently: Bool
+    /// 0 なら、数では進み具合を示せない
+    var total = 0
 }
 
 /// 直前の削除。画面下に結果を出し、ゴミ箱に入れた場合は取り消せるようにする
@@ -110,7 +112,7 @@ extension AppModel {
     /// 確認も削除もディスクを読むので、すべて裏で行う
     private func run(permanently: Bool, count: Int, items: @escaping @Sendable () -> [CartItem]) async {
         guard !isBusy else { return }
-        removing = RemovalProgress(total: count, permanently: permanently)
+        removing = RemovalProgress(kind: permanently ? .delete : .trash, total: count)
         defer { removing = nil }
         let trash = Trash(rules: rules, store: store, tree: tree), before = tree
         let (result, after) = await Task.detached {
@@ -126,7 +128,16 @@ extension AppModel {
             selection.subtract(removed)
             fileSelection.subtract(removed)
             picked.subtract(removed)
-            library.forgetMissing()
+            withAnimation(soft()) {
+                // 集め直すのを待たずに、消したものをすぐに一覧から外す
+                largeFiles?.removeAll { removed.isSuperset(of: $0.paths) }
+                candidates = candidates?.compactMap { candidate in
+                    var candidate = candidate
+                    candidate.places.removeAll { removed.contains($0.path) }
+                    return candidate.places.isEmpty ? nil : candidate
+                }
+                library.forgetMissing()
+            }
             if let after, tree === before {
                 show(after)
                 Task { await prepareScreens() }
@@ -152,6 +163,8 @@ extension AppModel {
     func undoRemoval() async {
         guard let removal = lastRemoval, !removal.trashed.isEmpty, !isBusy else { return }
         lastRemoval = nil
+        removing = RemovalProgress(kind: .restore)
+        defer { removing = nil }
         let trash = Trash(rules: rules, store: store)
         let (failed, restored) = await Task.detached {
             let failed = trash.restore(removal.trashed)
@@ -183,9 +196,9 @@ extension AppModel {
     }
 
     func emptyTrash() async {
-        guard !isBusy, !isEmptyingTrash else { return }
-        isEmptyingTrash = true
-        defer { isEmptyingTrash = false }
+        guard !isBusy else { return }
+        removing = RemovalProgress(kind: .empty)
+        defer { removing = nil }
         // 中身がなくなると取り消せない
         lastRemoval = nil
         let before = tree, free = volume?.free ?? 0, bin = TrashBin()

@@ -52,16 +52,18 @@ struct GrowthView: View {
                         Text("\(since.formatted(date: .numeric, time: .shortened)) の記録と比べています")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                    // 期間を変えた時は、前の図を見せたまま集め直す
+                    if data != nil, visible, loaded != key { Orbit().transition(.opacity) }
                     Spacer()
                 }
                 if let data {
                     GrowthBreakdown(places: data.places, note: data.interval.map { "この\(spanText($0))で増えた分" }
-                                    ?? "直近7日に作られたファイルからの推定です")
-                    UsageChart(days: data.days)
-                    HoldingsBoard(holdings: data.holdings, since: data.since)
-                    processes
+                                    ?? "直近7日に作られたファイルからの推定です").rises(0)
+                    UsageChart(days: data.days).rises(1)
+                    HoldingsBoard(holdings: data.holdings, since: data.since).rises(2)
+                    processes.rises(3)
                 } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 320)
+                    Waiting(title: "増えた場所を調べています").frame(minHeight: 320)
                 }
             }
             .frame(maxWidth: 820)
@@ -74,8 +76,10 @@ struct GrowthView: View {
             let key = key
             let found = await model.growth(span)
             guard !Task.isCancelled else { return }
-            data = found
-            loaded = key
+            withAnimation(data == nil ? nil : soft(0.45)) {
+                data = found
+                loaded = key
+            }
         }
     }
 
@@ -89,11 +93,15 @@ struct GrowthView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if sampling { Orbit() }
                 Button(sampling ? "調べています…" : "3秒間調べる") {
                     sampling = true
                     Task {
-                        writers = await Writers.sample()
-                        sampling = false
+                        let found = await Writers.sample()
+                        withAnimation(soft()) {
+                            writers = found
+                            sampling = false
+                        }
                     }
                 }
                 .disabled(sampling)

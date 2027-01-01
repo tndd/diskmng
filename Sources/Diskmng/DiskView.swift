@@ -175,6 +175,42 @@ struct TreemapView: View {
         return model.unfolded.remove(cell.item.id) != nil
     }
 
+    /// 変わった時に図を動かすもの。ウィンドウの大きさは含めない
+    private struct Key: Equatable {
+        var tree: ObjectIdentifier?
+        var folder: String
+        var unfolded: Set<String>
+        var count: Int
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = ShapeMotion<Key, CGRect>()
+    @State private var moving = false
+    /// 前に見ていたフォルダ。上へ戻る時に、そこから広がるように動かす
+    @State private var origin = ""
+
+    /// 途中の位置。前から見えていた枠はそこから、新しい枠は入ったフォルダの場所から広げる
+    private func shapes(_ cells: [Cell], size: CGSize, step: (progress: Double, from: [String: CGRect]),
+                        folder: String) -> [CGRect] {
+        guard step.progress < 1 else { return cells.map(\.rect) }
+        let whole = CGRect(origin: .zero, size: size)
+        func map(_ rect: CGRect, from a: CGRect, to b: CGRect) -> CGRect {
+            let x = b.width / max(1, a.width), y = b.height / max(1, a.height)
+            return CGRect(x: b.minX + (rect.minX - a.minX) * x, y: b.minY + (rect.minY - a.minY) * y,
+                          width: rect.width * x, height: rect.height * y)
+        }
+        let entered = step.from[folder], left = cells.first { $0.item.id == origin }?.rect
+        return cells.map { cell in
+            let start: CGRect = if let old = step.from[cell.item.id] { old }
+                else if let entered { map(cell.rect, from: whole, to: entered) }
+                else if let left { map(cell.rect, from: left, to: whole) }
+                else { cell.rect.insetBy(dx: cell.rect.width * 0.08, dy: cell.rect.height * 0.08) }
+            func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * step.progress }
+            return CGRect(x: mix(start.minX, cell.rect.minX), y: mix(start.minY, cell.rect.minY),
+                          width: mix(start.width, cell.rect.width), height: mix(start.height, cell.rect.height))
+        }
+    }
+
     private struct Cell {
         var item: Item
         var rect: CGRect
@@ -236,25 +272,46 @@ struct TreemapView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let cells = cells(in: geometry.size)
-            Canvas { context, _ in
-                for cell in cells {
-                    let fill = model.fill(for: cell.item, depth: 0)
-                    // 中身を見せている枠は薄く、中身は濃く塗る
-                    context.fill(cellPath(cell.rect, depth: cell.depth),
-                                 with: .color(cell.open ? fill.color.opacity(0.16) : fill.color))
-                    drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size),
-                              ink: cell.open ? .primary : fill.ink, in: cell.rect)
-                }
-                // 選択の枠は、中身の上に描く
-                for cell in cells {
-                    let path = cellPath(cell.rect, depth: cell.depth)
-                    if model.selection.contains(cell.item.id) {
-                        context.stroke(path, with: .color(.primary), lineWidth: 3)
-                    } else if hovered == cell.item.id {
-                        context.stroke(path, with: .color(.primary.opacity(0.5)), lineWidth: 1.5)
+            let cells = cells(in: geometry.size), folder = model.current?.path ?? ""
+            let key = Key(tree: model.tree.map(ObjectIdentifier.init), folder: folder, unfolded: model.unfolded,
+                          count: cells.count)
+            TimelineView(.animation(paused: !moving)) { timeline in
+                Canvas { context, size in
+                    // 止まっている間の時計は進まないので、時刻は step の中で測る
+                    _ = timeline.date
+                    let step = motion.step(key, still: reduceMotion)
+                    let rects = shapes(cells, size: size, step: step, folder: folder)
+                    motion.drawn(Dictionary(zip(cells.map(\.item.id), rects), uniquingKeysWith: { a, _ in a }))
+                    for (cell, rect) in zip(cells, rects) {
+                        let fill = model.fill(for: cell.item, depth: 0)
+                        var layer = context
+                        // 新しく現れた枠は、広がりながら濃くする
+                        if step.progress < 1, step.from[cell.item.id] == nil { layer.opacity = step.progress }
+                        // 中身を見せている枠は薄く、中身は濃く塗る
+                        layer.fill(cellPath(rect, depth: cell.depth),
+                                   with: .color(cell.open ? fill.color.opacity(0.16) : fill.color))
+                        drawLabel(layer, cell.item.name, ByteFormat.string(cell.item.size),
+                                  ink: cell.open ? .primary : fill.ink, in: rect)
+                    }
+                    // 選択の枠は、中身の上に描く
+                    for (cell, rect) in zip(cells, rects) {
+                        let path = cellPath(rect, depth: cell.depth)
+                        if model.selection.contains(cell.item.id) {
+                            context.stroke(path, with: .color(.primary), lineWidth: 3)
+                        } else if hovered == cell.item.id {
+                            context.stroke(path, with: .color(.primary.opacity(0.5)), lineWidth: 1.5)
+                        }
                     }
                 }
+            }
+            .task(id: key) {
+                // 動いている間だけ描き続ける
+                guard !reduceMotion else { return }
+                moving = true
+                try? await Task.sleep(for: .seconds(ShapeMotion<Key, CGRect>.duration + 0.05))
+                guard !Task.isCancelled else { return }
+                moving = false
+                origin = folder
             }
             .accessibilityChildren {
                 ForEach(cells, id: \.item.id) { cell in
@@ -285,10 +342,35 @@ struct SunburstView: View {
 
     private static let depth = 4
 
-    private func radii(_ arc: Arc, radius: CGFloat) -> (CGFloat, CGFloat) {
+    private struct Key: Equatable {
+        var tree: ObjectIdentifier?
+        var folder: String
+    }
+    /// 扇形の範囲と、輪の段
+    private struct Shape {
+        var start: Double
+        var end: Double
+        var depth: Double
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = ShapeMotion<Key, Shape>()
+    @State private var moving = false
+
+    private func radii(_ depth: Double, radius: CGFloat) -> (CGFloat, CGFloat) {
         let hole = radius * 0.28
         let ring = (radius - hole) / CGFloat(Self.depth)
-        return (hole + ring * CGFloat(arc.depth), hole + ring * CGFloat(arc.depth + 1))
+        return (hole + ring * max(0, depth), hole + ring * max(0, depth + 1))
+    }
+
+    /// 途中の形。前から見えていた扇形はそこから、新しい扇形は12時の位置から開く
+    private func shapes(_ arcs: [Arc], _ step: (progress: Double, from: [String: Shape])) -> [Shape] {
+        arcs.map { arc in
+            let from = step.from[arc.item.id] ?? Shape(start: 0, end: 0, depth: Double(arc.depth))
+            func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * step.progress }
+            return Shape(start: mix(from.start, arc.start), end: mix(from.end, arc.end),
+                         depth: mix(from.depth, Double(arc.depth)))
+        }
     }
 
     private func hit(_ point: CGPoint, arcs: [Arc], size: CGSize) -> Arc? {
@@ -300,17 +382,17 @@ struct SunburstView: View {
         if turn < 0 { turn += 1 }
         let radius = min(size.width, size.height) / 2 - 8
         return arcs.first { arc in
-            let (inner, outer) = radii(arc, radius: radius)
+            let (inner, outer) = radii(Double(arc.depth), radius: radius)
             return distance >= inner && distance < outer && turn >= arc.start && turn < arc.end
         }
     }
 
-    private func draw(_ context: GraphicsContext, size: CGSize, arcs: [Arc]) {
+    private func draw(_ context: GraphicsContext, size: CGSize, arcs: [Arc], shapes: [Shape], settled: Bool) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius = min(size.width, size.height) / 2 - 8
-        for arc in arcs {
-            let (inner, outer) = radii(arc, radius: radius)
-            let start = Angle.degrees(arc.start * 360 - 90), end = Angle.degrees(arc.end * 360 - 90)
+        for (arc, shape) in zip(arcs, shapes) where shape.end > shape.start {
+            let (inner, outer) = radii(shape.depth, radius: radius)
+            let start = Angle.degrees(shape.start * 360 - 90), end = Angle.degrees(shape.end * 360 - 90)
             var path = Path()
             path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
             path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
@@ -320,9 +402,9 @@ struct SunburstView: View {
             context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
         }
-        // 名前は、入る大きさの扇形にだけ出す
-        for arc in arcs {
-            let (inner, outer) = radii(arc, radius: radius)
+        // 名前は、動き終わってから、入る大きさの扇形にだけ出す
+        for arc in settled ? arcs : [] {
+            let (inner, outer) = radii(Double(arc.depth), radius: radius)
             let middle = (inner + outer) / 2
             let length = (arc.end - arc.start) * 2 * .pi * middle
             guard length > 46, outer - inner > 18 else { continue }
@@ -344,7 +426,23 @@ struct SunburstView: View {
     var body: some View {
         let arcs = model.current.map { Sunburst.layout($0, depth: Self.depth) } ?? []
         GeometryReader { geometry in
-            Canvas { context, size in draw(context, size: size, arcs: arcs) }
+            let key = Key(tree: model.tree.map(ObjectIdentifier.init), folder: model.current?.path ?? "")
+            TimelineView(.animation(paused: !moving)) { timeline in
+                Canvas { context, size in
+                    // 止まっている間の時計は進まないので、時刻は step の中で測る
+                    _ = timeline.date
+                    let step = motion.step(key, still: reduceMotion)
+                    let shapes = shapes(arcs, step)
+                    motion.drawn(Dictionary(zip(arcs.map(\.item.id), shapes), uniquingKeysWith: { a, _ in a }))
+                    draw(context, size: size, arcs: arcs, shapes: shapes, settled: step.progress >= 1)
+                }
+            }
+            .task(id: key) {
+                guard !reduceMotion else { return }
+                moving = true
+                try? await Task.sleep(for: .seconds(ShapeMotion<Key, Shape>.duration + 0.05))
+                if !Task.isCancelled { moving = false }
+            }
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
                     hovered = hit(point, arcs: arcs, size: geometry.size)?.item.id

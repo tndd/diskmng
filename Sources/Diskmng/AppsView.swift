@@ -22,7 +22,7 @@ struct AppsView: View {
                     SearchField(prompt: "アプリを探す", text: $search).frame(maxWidth: 220)
                 }
                 Spacer()
-                if library.isLoading || library.showsLeftovers && library.leftovers == nil { ProgressView().controlSize(.small) }
+                if library.isLoading || library.showsLeftovers && library.leftovers == nil { Orbit() }
                 if !library.showsLeftovers {
                     PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
                 }
@@ -143,8 +143,9 @@ struct AppsView: View {
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         toggle(path: app.path, size: app.size, note: "アプリ本体")
+                        if library.isFinding { GhostRows(count: 3).transition(.opacity) }
                         ForEach(library.related) { file in
-                            toggle(path: file.path, size: file.size, note: file.confidence.rawValue)
+                            toggle(path: file.path, size: file.size, note: file.confidence.rawValue).transition(.row)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -163,7 +164,10 @@ struct AppsView: View {
                 .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 12)
             ScrollView {
                 LazyVStack(spacing: 6) {
-                    ForEach(library.leftovers ?? []) { file in toggle(path: file.path, size: file.size, note: "要確認") }
+                    if library.leftovers == nil { GhostRows().transition(.opacity) }
+                    ForEach(library.leftovers ?? []) { file in
+                        toggle(path: file.path, size: file.size, note: "要確認").transition(.row)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, BottomBar.room)

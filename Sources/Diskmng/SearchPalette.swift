@@ -17,13 +17,18 @@ struct SearchPalette: View {
     @State private var text = ""
     @State private var hits: [Hit] = []
     @State private var index = 0
+    /// hits を集めた時の文字
+    @State private var searched = ""
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.25).contentShape(Rectangle()).onTapGesture { close() }
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    ZStack {
+                        if searched != text { Orbit() } else { Image(systemName: "magnifyingglass").foregroundStyle(.secondary) }
+                    }
+                    .frame(width: 20, height: 20)
                     TextField("アプリ、ファイル、フォルダを探す", text: $text)
                         .textFieldStyle(.plain).focused($focused)
                         .onSubmit { open() }
@@ -34,7 +39,9 @@ struct SearchPalette: View {
                 .padding(16)
                 if !text.isEmpty {
                     Divider()
-                    if hits.isEmpty {
+                    if hits.isEmpty && searched != text {
+                        GhostRows(count: 3).padding(8)
+                    } else if hits.isEmpty {
                         Text("見つかりませんでした").foregroundStyle(.secondary).padding(20)
                     } else {
                         list
@@ -110,7 +117,10 @@ struct SearchPalette: View {
 
     private func search() async {
         let query = text
-        guard !query.isEmpty, let tree = model.tree else { return hits = [] }
+        guard !query.isEmpty, let tree = model.tree else {
+            searched = text
+            return hits = []
+        }
         let library = model.library
         let apps = library.apps.filter { $0.name.localizedStandardContains(query) }.prefix(5)
             .map { Hit(kind: .app, path: $0.path, title: $0.name, size: library.total($0)) }
@@ -121,7 +131,10 @@ struct SearchPalette: View {
         guard !Task.isCancelled, query == text else { return }
         // アプリ本体は、フォルダとしても見つかる
         var seen = Set<String>()
-        hits = (apps + files + folders).filter { seen.insert(Paths.display($0.path)).inserted }
+        withAnimation(soft(0.2)) {
+            hits = (apps + files + folders).filter { seen.insert(Paths.display($0.path)).inserted }
+            searched = query
+        }
         index = 0
     }
 }

@@ -191,22 +191,10 @@ struct BuildingDisk: View {
 /// 変化した場所だけを調べている間の、画面下の小さな表示
 struct ScanPill: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 12) {
-            TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 1 / 30)) { timeline in
-                let turn = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: 1.6) / 1.6
-                ZStack {
-                    ForEach(0..<4) { index in
-                        Circle().trim(from: 0.02, to: 0.2)
-                            .stroke(model.theme.mark(index), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .rotationEffect(.degrees((Double(index) / 4 + turn) * 360))
-                    }
-                }
-            }
-            .frame(width: 22, height: 22)
+            Orbit(size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.status).font(.callout.bold())
                 Text(model.progress?.folder.map { Paths.short($0) } ?? " ")

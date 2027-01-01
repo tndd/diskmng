@@ -169,10 +169,12 @@ extension AppModel {
         guard self.tree === tree else { return }
         // 選び直した内容は保つ。初めて見つかったものだけ初期値にする
         let known = Set((candidates ?? []).flatMap(\.paths))
-        picked = Set(found.flatMap { candidate in
-            candidate.paths.filter { known.contains($0) ? picked.contains($0) : candidate.group == .easy }
-        })
-        candidates = found
+        withAnimation(soft()) {
+            picked = Set(found.flatMap { candidate in
+                candidate.paths.filter { known.contains($0) ? picked.contains($0) : candidate.group == .easy }
+            })
+            candidates = found
+        }
         if let data = try? JSONEncoder().encode(found) { defaults.set(data, forKey: candidatesKey) }
 
         let files = await Task.detached {
@@ -182,7 +184,7 @@ extension AppModel {
             }
         }.value
         guard self.tree === tree else { return }
-        largeFiles = files
+        withAnimation(soft()) { largeFiles = files }
         fileSelection.formIntersection(files.map(\.id))
     }
 

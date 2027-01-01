@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 削除の途中で終わらないように、済むまで待ってから終了する
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        func isWorking() -> Bool { model?.removing != nil || model?.isEmptyingTrash == true }
+        func isWorking() -> Bool { model?.removing != nil }
         guard isWorking() else { return .terminateNow }
         Task {
             while isWorking() { try? await Task.sleep(for: .milliseconds(200)) }

@@ -60,7 +60,10 @@ struct OverviewView: View {
                 if let look { CapacityRing(look: look, appearing: !ready) }
                 VStack(alignment: .leading, spacing: 10) {
                     if !ready {
-                        ProgressView("消せるものを集計しています").controlSize(.small)
+                        HStack(spacing: 10) {
+                            Orbit()
+                            Text("消せるものを集計しています").foregroundStyle(.secondary)
+                        }
                     } else {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(easy > 0 ? "\(ByteFormat.string(easy)) をすぐに空けられます"
@@ -169,9 +172,12 @@ private struct CandidateGroup: View {
                     Text(ByteFormat.string(list.reduce(0) { $0 + $1.size })).bold().monospacedDigit()
                 }
                 ForEach(list) { candidate in
-                    Divider()
-                    row(candidate)
-                    if opened.contains(candidate.id) { places(candidate) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Divider()
+                        row(candidate)
+                        if opened.contains(candidate.id) { places(candidate) }
+                    }
+                    .transition(.row)
                 }
             }
         }
@@ -205,7 +211,8 @@ private struct CandidateGroup: View {
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
-                    Text(ByteFormat.string(candidate.size)).bold().monospacedDigit().frame(width: 80, alignment: .trailing)
+                    Text(ByteFormat.string(candidate.size)).bold().monospacedDigit().contentTransition(.numericText())
+                        .frame(width: 80, alignment: .trailing)
                     Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(opened.contains(candidate.id) ? 90 : 0))
                         .frame(width: 14)
@@ -242,6 +249,7 @@ private struct CandidateGroup: View {
                 .padding(.vertical, 5)
                 .help(Paths.short(place.path))
                 .contextMenu { ItemMenu(paths: [place.path]) }
+                .transition(.row)
             }
             if !all, candidate.places.count > Self.short {
                 Button("ほか\(candidate.places.count - Self.short)か所を表示") {

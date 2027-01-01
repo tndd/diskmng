@@ -111,7 +111,6 @@ final class AppModel {
     var changed: (items: [CartItem], permanently: Bool)?
     /// ゴミ箱の中身の大きさ。読めない場合は nil
     var trashSize: Int64?
-    var isEmptyingTrash = false
     var confirmsEmptying = false
     /// ゴミ箱を空にして増えた空き容量。お知らせを閉じるまで残す
     var emptied: Int64?
@@ -132,7 +131,7 @@ final class AppModel {
     }
 
     /// 終わるまで、走査や別の削除を始められない
-    var isBusy: Bool { isScanning || isLoading || removing != nil || isEmptyingTrash }
+    var isBusy: Bool { isScanning || isLoading || removing != nil }
 
     var hasFullDiskAccess: Bool {
         // このファイルはフルディスクアクセスがないと開けない

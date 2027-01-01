@@ -10,28 +10,43 @@ struct BottomBar: View {
     /// 結果のお知らせを大きく出しているか。しばらくしたら小さくする
     @State private var noticing = false
 
+    /// 削除中の表示は、すぐ終わる時にちらつかないよう少し遅れて出す
+    @State private var showsWork = false
+
+    private enum Kind { case work, scan, result, selection, notice, none }
+
     private var hasNotice: Bool { model.lastRemoval != nil || model.emptied != nil }
 
+    private func kind(_ chosen: [Chosen]) -> Kind {
+        if model.removing != nil && showsWork { return .work }
+        if model.isScanning && !model.isBuilding { return .scan }
+        if hasNotice && noticing { return .result }
+        if !chosen.isEmpty && !model.isBuilding { return .selection }
+        return hasNotice ? .notice : .none
+    }
+
     var body: some View {
-        let chosen = model.chosen
-        Group {
-            if let removing = model.removing {
-                RemovingBar(progress: removing)
-            } else if model.isScanning && !model.isBuilding {
-                ScanPill()
-            } else if hasNotice && noticing {
-                RemovalBanner()
-            } else if !chosen.isEmpty && !model.isBuilding {
-                SelectionBar(chosen: chosen)
-            } else if hasNotice {
-                notice
+        let chosen = model.chosen, kind = kind(chosen)
+        ZStack(alignment: .bottom) {
+            switch kind {
+            case .work: if let removing = model.removing { RemovingBar(progress: removing).transition(Self.rise) }
+            case .scan: ScanPill().transition(Self.rise)
+            case .result: RemovalBanner().transition(Self.rise)
+            case .selection: SelectionBar(chosen: chosen).transition(Self.rise)
+            case .notice: notice.transition(.scale(scale: 0.7, anchor: .bottomTrailing).combined(with: .opacity))
+            case .none: EmptyView()
             }
         }
         .frame(maxWidth: 820)
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
-        .animation(.snappy(duration: 0.25), value: noticing)
-        .animation(.snappy(duration: 0.25), value: chosen.isEmpty)
+        .animation(.snappy(duration: 0.28), value: kind)
+        .task(id: model.removing != nil) {
+            showsWork = false
+            guard model.removing != nil else { return }
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { showsWork = true }
+        }
         .task(id: model.noticeCount) {
             guard hasNotice else { return }
             noticing = true
@@ -41,6 +56,8 @@ struct BottomBar: View {
         // 新しく選び始めたら、お知らせより選んだものを優先する
         .onChange(of: chosen.count) { old, new in if new > old { noticing = false } }
     }
+
+    private static let rise = AnyTransition.move(edge: .bottom).combined(with: .opacity)
 
     /// 小さくしたお知らせ。押すと元の大きさに戻る
     private var notice: some View {
@@ -108,18 +125,34 @@ private struct SelectionBar: View {
     private func remove(permanently: Bool) { Task { await model.remove(chosen, permanently: permanently) } }
 }
 
+/// 削除や復元の途中。かけらが吸い込まれ(元に戻す時は出ていき)、線が進み具合を示す
 private struct RemovingBar: View {
     let progress: RemovalProgress
 
+    private var title: String {
+        switch progress.kind {
+        case .trash: "ゴミ箱に入れています"
+        case .delete: "削除しています"
+        case .empty: "ゴミ箱を空にしています"
+        case .restore: "元の場所に戻しています"
+        }
+    }
+
     var body: some View {
         ActionBar {
-            ProgressView().controlSize(.small)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(progress.permanently ? "削除しています" : "ゴミ箱に入れています").font(.headline)
-                SizeBar(share: Double(progress.done) / Double(max(1, progress.total)), color: Palette.safety(.regenerable))
-                    .animation(.smooth, value: progress.done)
+            Pieces(outward: progress.kind == .restore)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                if progress.total > 0 {
+                    SizeBar(share: Double(progress.done) / Double(progress.total), color: Palette.safety(.regenerable))
+                        .animation(.smooth, value: progress.done)
+                }
             }
-            Text("\(progress.done) / \(progress.total)").font(.callout).monospacedDigit().foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if progress.total > 0 {
+                Text("\(progress.done) / \(progress.total)").font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    .contentTransition(.numericText()).animation(.snappy, value: progress.done)
+            }
         }
     }
 }

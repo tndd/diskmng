@@ -109,6 +109,7 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
                         .onTapGesture { click(element) }
                         .simultaneousGesture(TapGesture(count: 2).onEnded { open?(element) })
                         .contextMenu { ItemMenu(paths: targets(element)) }
+                        .transition(.row)
                         .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
                         .accessibilityAction { click(element) }

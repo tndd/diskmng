@@ -70,7 +70,7 @@ struct LargeFilesView: View {
         VStack(spacing: 0) {
             header(model.matchedFiles)
             if model.largeFiles == nil {
-                ProgressView().frame(maxHeight: .infinity)
+                GhostRows().padding(.horizontal, 16).frame(maxHeight: .infinity, alignment: .top)
             } else if list.isEmpty {
                 EmptyNote(symbol: "sparkles", title: "該当するファイルはありません",
                           note: "ホームの中の 50MB 以上のファイルが対象です。")
@@ -90,9 +90,13 @@ struct LargeFilesView: View {
         @Bindable var model = model
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(ByteFormat.string(all)).font(.title.bold()).monospacedDigit()
-                    .contentTransition(.numericText())
-                Text("\(matched.count)件の大きなファイル").foregroundStyle(.secondary)
+                if model.largeFiles == nil {
+                    Text("大きなファイルを集めています").font(.title2.bold()).foregroundStyle(.secondary)
+                } else {
+                    Text(ByteFormat.string(all)).font(.title.bold()).monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text("\(matched.count)件の大きなファイル").foregroundStyle(.secondary)
+                }
                 Spacer()
                 PillPicker(selection: $model.fileFilter.order, options: FileFilter.Order.allCases.map { ($0, $0.rawValue) })
             }

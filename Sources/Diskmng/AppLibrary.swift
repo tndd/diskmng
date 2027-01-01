@@ -1,6 +1,7 @@
 import AppKit
 import DiskmngCore
 import Observation
+import SwiftUI
 
 /// 入っているアプリと関連ファイル、アプリのない残骸
 @MainActor @Observable
@@ -13,6 +14,8 @@ final class AppLibrary {
     private(set) var related: [RelatedFile] = []
     private(set) var leftovers: [RelatedFile]?
     private(set) var selected: String?
+    /// 選んだアプリの関連ファイルを探している間
+    private(set) var isFinding = false
     var checked = Set<String>()
     var showsLeftovers = false {
         didSet {
@@ -89,12 +92,16 @@ final class AppLibrary {
         selected = id
         related = []
         checked = []
+        isFinding = current != nil
         guard let app = current else { return }
         Task {
             let found = await Task.detached { AppCatalog().relatedFiles(for: app) }.value
             guard selected == app.id else { return }
-            related = found
-            if !app.isSystem { checked = Set(found.filter(\.preselected).map(\.path) + [app.path]) }
+            withAnimation(soft(0.3)) {
+                isFinding = false
+                related = found
+                if !app.isSystem { checked = Set(found.filter(\.preselected).map(\.path) + [app.path]) }
+            }
         }
     }
 
@@ -120,12 +127,13 @@ final class AppLibrary {
     }
 
     private func loadLeftovers() async {
-        leftovers = await Task.detached {
+        let found = await Task.detached {
             let catalog = AppCatalog()
             return catalog.leftovers(installed: catalog.installedIDs()) {
                 NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
             }
         }.value
+        withAnimation(soft()) { leftovers = found }
     }
 }
 

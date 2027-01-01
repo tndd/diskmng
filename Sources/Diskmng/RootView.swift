@@ -13,8 +13,18 @@ struct RootView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .bottom) { BottomBar() }
-                .overlay { if model.isSearching { SearchPalette() } }
-                .overlay { if isTargeted { DropHint() } }
+                .overlay {
+                    ZStack {
+                        if model.isSearching {
+                            SearchPalette().transition(.scale(scale: 0.97, anchor: .top).combined(with: .opacity))
+                        }
+                    }
+                    .animation(soft(0.18), value: model.isSearching)
+                }
+                .overlay {
+                    ZStack { if isTargeted { DropHint().transition(.scale(scale: 0.98).combined(with: .opacity)) } }
+                        .animation(soft(0.2), value: isTargeted)
+                }
                 .buttonStyle(PillStyle())
                 .toolbar { RootToolbar() }
                 .navigationTitle(model.section.rawValue)
@@ -65,7 +75,7 @@ struct RootView: View {
             if model.isBuilding {
                 ScanningView().transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if !ready {
-                if model.isLoading { ProgressView() } else { WelcomeView() }
+                if model.isLoading { Waiting(title: "前回の結果を読んでいます") } else { WelcomeView() }
             }
         }
         .animation(.smooth(duration: 0.4), value: model.isBuilding)
@@ -116,7 +126,8 @@ private struct KeptScreen<Content: View>: View {
         let used = on ? size : held ?? size
         content
             .frame(width: used.width, height: used.height)
-            .opacity(on ? 1 : 0)
+            // 現れる側だけをごく短く動かす。消える側まで動かすと、2画面を描き続けて重くなる
+            .animation(on ? soft(0.16) : nil) { $0.opacity(on ? 1 : 0) }
             .allowsHitTesting(on)
             .accessibilityHidden(!on)
             .environment(\.isScreenVisible, on)
