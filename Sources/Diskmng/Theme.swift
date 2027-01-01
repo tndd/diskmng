@@ -20,8 +20,8 @@ enum Theme: String, CaseIterable, Identifiable {
     /// 割り当ては番号で保存しているので、数はどのテーマでも同じにする
     var branches: [Int] {
         switch self {
-        // 4色とその濃淡。先頭の4色はアプリアイコン(make-icon.swift)と同じ
-        case .standard: [0x4285F4, 0x3FA757, 0xF9BB2D, 0xE5483B, 0x7BAAF7, 0x7CC58D, 0xF08A80]
+        // 鉱物の色: 藍銅鉱、孔雀石、黄土、辰砂と、その明るい色。アプリアイコンの輪も同じ並び
+        case .standard: [0x4558B0, 0x3F9C8A, 0xDFB268, 0x9E4147, 0x8AA2E4, 0xB2DDCB, 0xD9A0B4]
         // 6色と灰色
         case .vivid: [0x3A86FF, 0x5FD068, 0xF9BB2D, 0xF0506A, 0x6460E6, 0x7CC4E0, 0x8E96A3]
         case .spaceGray: [0x4E5058, 0x0A7AE6, 0x1FA33C, 0xD97F00, 0xA64FD0, 0xDE473F, 0xB89B00]
@@ -30,7 +30,21 @@ enum Theme: String, CaseIterable, Identifiable {
         }
     }
 
-    var accent: Color { Color(hex: branches[self == .spaceGray ? 1 : 0]) }
+    /// 強調色(明るい外観、暗い外観)。スタンダードは図の色と分けて、藍にする
+    private var accents: (light: Int, dark: Int) {
+        switch self {
+        case .standard: (0x4F5FE0, 0x6474F2)
+        case .spaceGray: (branches[1], branches[1])
+        default: (branches[0], branches[0])
+        }
+    }
+
+    var accent: Color { Color(light: accents.light, dark: accents.dark) }
+
+    /// 強調色を地に沈めた色。「使用中」のように、量は大きいが主役ではないものに使う
+    var quiet: Color {
+        Color(light: blend(accents.light, into: 0xD5D7E2, 0.38), dark: blend(accents.dark, into: 0x3A3A42, 0.45))
+    }
 
     /// 画面ごとの目印に使う色
     func mark(_ index: Int) -> Color { Color(hex: branches[index % branches.count]) }
@@ -49,7 +63,23 @@ enum Appearance: String, CaseIterable, Identifiable {
     }
 }
 
+private func blend(_ top: Int, into base: Int, _ amount: Double) -> Int {
+    [16, 8, 0].reduce(0) { result, shift in
+        let value = Double(top >> shift & 0xFF) * amount + Double(base >> shift & 0xFF) * (1 - amount)
+        return result | Int(value.rounded()) << shift
+    }
+}
+
 extension Color {
+    /// 外観の明暗に合わせて切り替わる色
+    init(light: Int, dark: Int) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                           blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        })
+    }
+
     init(hex: Int) {
         self.init(.sRGB, red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255)

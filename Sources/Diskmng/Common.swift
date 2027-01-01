@@ -2,7 +2,7 @@ import DiskmngCore
 import SwiftUI
 
 enum Palette {
-    private static let blue = 0x4285F4, green = 0x3FA757, yellow = 0xF9BB2D, red = 0xE5483B, orange = 0xF08A24
+    private static let green = 0x2FB583, amber = 0xF0A030, yellow = 0xF9BB2D, red = 0xE5483B, orange = 0xF08A24
     private static let gray = 0x8E9299
 
     static let branchCount = Theme.standard.branches.count
@@ -11,10 +11,11 @@ enum Palette {
     }
     static func rest(depth: Int) -> Fill { Fill(gray, depth: depth) }
 
+    /// 安全度の色。意味を持つのでテーマで変えず、他の目印にも使わない
     static func safety(_ level: Safety) -> Color {
         switch level {
-        case .regenerable: .green
-        case .caution: .orange
+        case .regenerable: Color(light: 0x1F9268, dark: 0x3CC795)
+        case .caution: Color(light: 0xC47A0A, dark: 0xF5AE45)
         case .protected: .red
         case .unknown: .gray
         }
@@ -24,7 +25,7 @@ enum Palette {
     static func safetyFill(_ level: Safety, depth: Int) -> Fill {
         let hex = switch level {
         case .regenerable: green
-        case .caution: yellow
+        case .caution: amber
         case .protected: red
         case .unknown: gray
         }
