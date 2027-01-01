@@ -43,6 +43,7 @@ extension AppModel {
     /// 起動した時は前回の結果を出すだけにして、走査は利用者が始める
     func start() async {
         appearance.apply()
+        defer { hasStarted = true }
         guard root == nil, let saved = defaults.string(forKey: "root"),
               FileManager.default.fileExists(atPath: saved) else { return }
         select(root: saved, scan: scanOnLaunch ? .always : .never)
@@ -69,6 +70,7 @@ extension AppModel {
         tree = nil
         clearScreen()
         report = GrowthReport()
+        changeNote = defaults.data(forKey: changeKey).flatMap { try? JSONDecoder().decode(ChangeNote.self, from: $0) }
         // 前回の候補をすぐに見せる。読み込みが終わったら、今のものに替える
         candidates = savedCandidates
         picked = Set((candidates ?? []).filter { $0.group == .easy }.flatMap(\.paths))
@@ -78,6 +80,8 @@ extension AppModel {
         lastScan = nil
         isLoading = true
         status = ""
+        // 記録を読むのとは関係なく測れるので、待たずに始める
+        Task { await measureTrash() }
         Task {
             let (previous, time) = await Task.detached {
                 (engine.previous(root: path), engine.lastScan(root: path))
@@ -88,6 +92,7 @@ extension AppModel {
             } else {
                 candidates = nil
                 picked = []
+                changeNote = nil
             }
             isLoading = false
             if scan == .always || scan == .ifNeeded && previous == nil {
@@ -95,7 +100,6 @@ extension AppModel {
                 if previous != nil { await prepareScreens() }
             } else {
                 await prepareScreens()
-                await measureTrash()
                 await updateReport()
             }
         }
@@ -154,6 +158,7 @@ extension AppModel {
     // MARK: - 画面に出すものを集める
 
     private var candidatesKey: String { "candidates." + (root ?? "") }
+    private var changeKey: String { "change." + (root ?? "") }
 
     private var savedCandidates: [Candidate]? {
         defaults.data(forKey: candidatesKey).flatMap { try? JSONDecoder().decode([Candidate].self, from: $0) }
@@ -201,7 +206,10 @@ extension AppModel {
             })) ?? GrowthReport()
         }.value
         // 調べている間に別の結果に替わっていたら捨てる
-        if self.tree === tree { report = found }
+        guard self.tree === tree else { return }
+        report = found
+        changeNote = ChangeNote(found, root: tree.path, rules: rules)
+        defaults.set(try? JSONEncoder().encode(changeNote), forKey: changeKey)
     }
 
     /// 「増加」の画面に出すもの。どれも同じ期間で比べる

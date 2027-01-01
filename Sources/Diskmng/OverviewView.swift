@@ -25,14 +25,15 @@ struct OverviewView: View {
         }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                hero(look, ready: drawn != nil || last != nil)
-                trashCard
-                CandidateGroup(title: "すぐ消せるもの", group: .easy)
-                CandidateGroup(title: "確認してから消すもの", group: .caution)
-                CandidateGroup(title: "使っているプロジェクトの生成物", group: .active)
-                if !model.report.anomalies.isEmpty { anomalies }
-                if !model.hasFullDiskAccess { AccessNotice() }
+                hero(look, ready: drawn != nil || last != nil).rises(0)
+                trashCard.rises(1)
+                CandidateGroup(title: "すぐ消せるもの", group: .easy).rises(2)
+                CandidateGroup(title: "確認してから消すもの", group: .caution).rises(3)
+                CandidateGroup(title: "使っているプロジェクトの生成物", group: .active).rises(4)
+                if !model.report.anomalies.isEmpty { anomalies.transition(.opacity) }
+                if !model.hasFullDiskAccess { AccessNotice().rises(5) }
             }
+            .animation(soft(), value: late)
             .frame(maxWidth: 820)
             .padding([.horizontal, .top], 24)
             .frame(maxWidth: .infinity)
@@ -43,12 +44,23 @@ struct OverviewView: View {
         }
     }
 
-    /// 前に見せた内訳から、見て分かるほど変わった時だけ動かす
+    /// 候補とは別に、後から届くもの。変わった時は、下の並びごと滑らかに動かす
+    private struct Late: Equatable {
+        var trash: Int64?
+        var note: ChangeNote?
+        var anomalies: [String]
+    }
+
+    private var late: Late {
+        Late(trash: model.trashSize, note: model.changeNote, anomalies: model.report.anomalies.map(\.id))
+    }
+
+    /// 輪をゆっくり動かすのは、前に見せた内訳から見て分かるほど変わった時だけにする
     private func draw(_ new: CapacityLook) {
         if let old = drawn ?? model.lastCapacity, !new.moved(from: old) {
-            drawn = new
+            withAnimation(soft()) { drawn = new }
         } else {
-            withAnimation(.smooth(duration: 1.1)) { drawn = new }
+            withAnimation(soft(1.1)) { drawn = new }
         }
         model.lastCapacity = new
     }
@@ -86,12 +98,14 @@ struct OverviewView: View {
             Card {
                 HStack(spacing: 12) {
                     IconTile(symbol: "trash", color: .secondary)
-                    Text("ゴミ箱に \(ByteFormat.string(size))").bold()
+                    Text("ゴミ箱に \(ByteFormat.string(size))").bold().contentTransition(.numericText())
                     Spacer()
                     Button("中を見る") { NSWorkspace.shared.open(URL(fileURLWithPath: TrashBin().path)) }
                     Button("空にする…") { model.confirmsEmptying = true }.disabled(model.isBusy)
+                        .animation(soft(0.25), value: model.isBusy)
                 }
             }
+            .transition(.opacity)
         }
     }
 
@@ -110,16 +124,19 @@ struct OverviewView: View {
 private struct ChangeLine: View {
     @Environment(AppModel.self) private var model
 
+    private func text(_ note: ChangeNote) -> String {
+        "この\(spanText(note.interval))で \(note.change >= 0 ? "+" : "−")\(ByteFormat.string(abs(note.change)))"
+            + (note.cause.map { "。主に \($0)(+\(ByteFormat.string(note.amount)))" } ?? "")
+    }
+
     var body: some View {
-        if let tree = model.tree, let interval = model.report.interval, let change = model.report.deltas[tree.path] {
-            let cause = GrowthPlace.group(model.report.items.map { ($0.path, $0.delta) }, rules: model.rules).first
+        if let note = model.changeNote {
             Button { model.section = .growth } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: change >= 0 ? "arrow.up.right" : "arrow.down.right")
-                        .foregroundStyle(MarketColor.line(change))
-                    Text("この\(spanText(interval))で \(change >= 0 ? "+" : "−")\(ByteFormat.string(abs(change)))"
-                         + (cause.map { "。主に \($0.label)(+\(ByteFormat.string($0.amount)))" } ?? ""))
-                        .lineLimit(1).truncationMode(.middle)
+                    Image(systemName: note.change >= 0 ? "arrow.up.right" : "arrow.down.right")
+                        .foregroundStyle(MarketColor.line(note.change))
+                        .contentTransition(.symbolEffect(.replace))
+                    Text(text(note)).lineLimit(1).truncationMode(.middle).contentTransition(.numericText())
                     Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
                 }
                 .font(.callout)
@@ -127,6 +144,7 @@ private struct ChangeLine: View {
             }
             .buttonStyle(.plain)
             .help("このアプリで消した分は、減った量に数えません")
+            .transition(.opacity)
         }
     }
 }
@@ -151,6 +169,7 @@ private struct CandidateGroup: View {
                     Text(title).bold()
                     Spacer()
                     Text(ByteFormat.string(list.reduce(0) { $0 + $1.size })).bold().monospacedDigit()
+                        .contentTransition(.numericText())
                 }
                 ForEach(list) { candidate in
                     VStack(alignment: .leading, spacing: 8) {
@@ -161,6 +180,7 @@ private struct CandidateGroup: View {
                     .transition(.row)
                 }
             }
+            .transition(.opacity)
         }
     }
 

@@ -68,6 +68,8 @@ final class AppModel {
     var volume: VolumeInfo?
     var lastScan: Date?
     var report = GrowthReport()
+    /// 概要の一行。起動した時は前回のものを先に出し、後から割り込んで一覧を押し下げないようにする
+    var changeNote: ChangeNote?
     /// 概要に出す候補と、選んでいる場所。削除や再スキャンの後も選択を保つ
     var candidates: [Candidate]?
     var picked = Set<String>()
@@ -81,6 +83,8 @@ final class AppModel {
     var isScanning = false
     /// 前回の結果を読み込んでいる間
     var isLoading = false
+    /// 前回の対象を選び終えたか。それまでは、初回の画面を一瞬でも出さない
+    var hasStarted = false
     var progress: ScanProgress?
     var status = ""
     @ObservationIgnored var box = ScannerBox()
@@ -114,7 +118,9 @@ final class AppModel {
     /// 中身が変わっていたので止めた項目。確認が取れたら削除する
     var changed: (items: [CartItem], permanently: Bool)?
     /// ゴミ箱の中身の大きさ。読めない場合は nil
-    var trashSize: Int64?
+    var trashSize = UserDefaults.standard.object(forKey: "trashSize") as? Int64 {
+        didSet { defaults.set(trashSize, forKey: "trashSize") }
+    }
     var confirmsEmptying = false
     /// ゴミ箱を空にして増えた空き容量。お知らせを閉じるまで残す
     var emptied: Int64?

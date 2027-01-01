@@ -78,6 +78,10 @@ import Testing
     #expect(report.deltas["/r"] == 2 * giga)
     #expect(report.perDay("/r") == nil)
     #expect(report.items.first?.perDay == Double(2 * giga))
+    let note = try #require(ChangeNote(report, root: "/r", rules: fakeRules))
+    #expect(note.change == 2 * giga)
+    #expect(note.cause != nil && note.amount == 2 * giga)
+    #expect(ChangeNote(GrowthReport(), root: "/r", rules: fakeRules) == nil, "比べる記録がない")
 
     // 1日以上前の記録があれば、それと比べる
     _ = try save(-1, 3 * giga)

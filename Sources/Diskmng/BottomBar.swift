@@ -103,9 +103,11 @@ private struct SelectionBar: View {
 
     var body: some View {
         let careful = chosen.count { $0.level != .regenerable }
+        let total = chosen.reduce(0) { $0 + $1.size }
         ActionBar {
-            Text("\(chosen.count)件・\(ByteFormat.string(chosen.reduce(0) { $0 + $1.size }))")
+            Text("\(chosen.count)件・\(ByteFormat.string(total))")
                 .font(.headline).monospacedDigit().contentTransition(.numericText())
+                .animation(soft(0.25), value: total)
             if careful > 0 { SafetyBadge(level: .caution, count: careful) }
             Spacer()
             if model.lastRemoval?.trashed.isEmpty == false {
@@ -117,6 +119,7 @@ private struct SelectionBar: View {
             RemoveButtons(chosen: chosen)
         }
         .disabled(model.isBusy)
+        .animation(soft(0.25), value: model.isBusy)
     }
 }
 

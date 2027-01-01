@@ -75,7 +75,7 @@ struct RootView: View {
             if model.isBuilding {
                 ScanningView().transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else if !ready {
-                if model.isLoading { Waiting(title: "前回の結果を読んでいます") } else { WelcomeView() }
+                if model.isLoading { Waiting(title: "前回の結果を読んでいます") } else if model.hasStarted { WelcomeView() }
             }
         }
         .animation(.smooth(duration: 0.4), value: model.isBuilding)

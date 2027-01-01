@@ -64,6 +64,7 @@ struct CapacityLegend: View {
                         Text(part.name).foregroundStyle(.secondary)
                     }
                     Text(ready || part.name == "空き" ? ByteFormat.string(part.size) : "—").fontWeight(.medium).monospacedDigit()
+                        .contentTransition(.numericText())
                 }
             }
         }
