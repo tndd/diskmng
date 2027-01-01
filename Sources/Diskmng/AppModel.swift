@@ -332,6 +332,30 @@ final class AppModel {
         open(node ?? newTree, keepSelection: true)
     }
 
+    // MARK: - 前回見せた図
+
+    /// 概要で最後に見せた内訳。次に起動した時はここから始め、変わった分だけ動かす
+    var lastCapacity: CapacityLook? {
+        get {
+            root.flatMap { defaults.data(forKey: "capacity." + $0) }
+                .flatMap { try? JSONDecoder().decode(CapacityLook.self, from: $0) }
+        }
+        set {
+            guard let root, let newValue, let data = try? JSONEncoder().encode(newValue) else { return }
+            defaults.set(data, forKey: "capacity." + root)
+        }
+    }
+
+    /// 増加の帯が前に見せた時から変わっていれば true。今の値は次の比較のために残す
+    func growthMoved(_ amounts: [Int64]) -> Bool {
+        guard let root else { return true }
+        let key = "growthBars." + root
+        let old = (defaults.array(forKey: key) as? [Int])?.map(Int64.init)
+        defaults.set(amounts.map(Int.init), forKey: key)
+        guard let old else { return true }
+        return Motion.moved(old, amounts, whole: amounts.reduce(0, +), share: 0.02)
+    }
+
     // MARK: - 色
 
     /// 色の並びを変えた場合は名前も変えて、割り当て直す

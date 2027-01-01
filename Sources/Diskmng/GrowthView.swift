@@ -300,7 +300,13 @@ struct GrowthBreakdown: View {
                 Text(note).foregroundStyle(.secondary)
             }
         }
-        .onAppear { withAnimation(reduceMotion ? nil : .smooth(duration: 0.8)) { grown = 1 } }
+        .onAppear {
+            // 帯が伸びる動きは、前に見た時から増え方が変わった時だけ
+            let moved = model.growthMoved(GrowthCategory.allCases.map { kind in
+                places.filter { $0.category == kind }.reduce(0) { $0 + $1.amount }
+            })
+            withAnimation(reduceMotion || !moved ? nil : .smooth(duration: 0.8)) { grown = 1 }
+        }
     }
 
     private func toggle(_ kind: GrowthCategory) {

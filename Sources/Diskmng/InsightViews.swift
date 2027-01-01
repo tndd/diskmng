@@ -5,6 +5,16 @@ struct OverviewView: View {
     @Environment(AppModel.self) private var model
     @State private var confirmPermanent = false
     @State private var confirmEmpty = false
+    /// 輪と数字に今出している内訳。まだ出していなければ nil
+    @State private var drawn: CapacityLook?
+
+    /// 集め終わった今の内訳
+    private var current: CapacityLook? {
+        guard let volume = model.volume, let list = model.candidates else { return nil }
+        return CapacityLook(total: volume.total, free: volume.free,
+                            easy: total(list.filter { $0.level == .regenerable }),
+                            caution: total(list.filter { $0.level != .regenerable }))
+    }
 
     private var chosen: [Candidate] { (model.candidates ?? []).filter { model.picked.contains($0.id) } }
 
@@ -12,11 +22,16 @@ struct OverviewView: View {
 
     var body: some View {
         let list = model.candidates ?? []
+        // 集めている間は、前回見せた値のままにする
+        let last = model.lastCapacity
+        let look = drawn ?? last ?? model.volume.map {
+            CapacityLook(total: $0.total, free: $0.free, easy: 0, caution: 0)
+        }
         let regenerable = list.filter { $0.level == .regenerable }
         let caution = list.filter { $0.level != .regenerable }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                hero(easy: total(regenerable), caution: total(caution))
+                hero(look, ready: drawn != nil || last != nil)
                 trashCard
                 group("すぐ消せるもの", "消しても必要な時に自動で作り直されます", regenerable)
                 group("確認してから消すもの", "失うものがあり得ます。中身を見て選んでください", caution)
@@ -34,31 +49,45 @@ struct OverviewView: View {
         .task(id: model.tree.map(ObjectIdentifier.init)) {
             await model.collectCandidates()
         }
+        .onChange(of: current, initial: true) { _, new in
+            if let new { draw(new) }
+        }
     }
 
-    private func hero(easy: Int64, caution: Int64) -> some View {
-        Card {
+    /// 前に見せた内訳から、見て分かるほど変わった時だけ動かす
+    private func draw(_ new: CapacityLook) {
+        if let old = drawn ?? model.lastCapacity, !new.moved(from: old) {
+            drawn = new
+        } else {
+            withAnimation(.smooth(duration: 1.1)) { drawn = new }
+        }
+        model.lastCapacity = new
+    }
+
+    private func hero(_ look: CapacityLook?, ready: Bool) -> some View {
+        let easy = look?.easy ?? 0, caution = look?.caution ?? 0
+        return Card {
             HStack(spacing: 28) {
-                if let volume = model.volume {
-                    CapacityRing(volume: volume, easy: easy, caution: caution)
+                if let look {
+                    CapacityRing(look: look, appearing: !ready)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    if model.candidates == nil {
+                    if !ready {
                         ProgressView("消せるものを集計しています").controlSize(.small)
                     } else {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(easy > 0 ? "\(ByteFormat.string(easy)) をすぐに空けられます"
                                  : "すぐ消せる大きなものはありません")
                                 .font(.title.bold())
-                                .contentTransition(.numericText()).animation(.smooth, value: easy)
+                                .contentTransition(.numericText())
                             if caution > 0 {
                                 Text("中身を確認すれば、さらに \(ByteFormat.string(caution))")
                                     .foregroundStyle(.secondary)
                             }
                         }
                     }
-                    if let volume = model.volume {
-                        CapacityLegend(volume: volume, easy: easy, caution: caution, ready: model.candidates != nil)
+                    if let look {
+                        CapacityLegend(look: look, ready: ready)
                     }
                     if let count = model.tree?.unreadableCount, count > 0 {
                         Text("権限がなく測れなかったフォルダが \(count.formatted()) か所あります")
@@ -209,25 +238,27 @@ struct IconTile: View {
 }
 
 /// ボリュームの内訳。テーマの色で塗り分ける
-@MainActor private func capacityParts(
-    _ volume: VolumeInfo, _ easy: Int64, _ caution: Int64, _ theme: Theme
-) -> [(name: String, size: Int64, color: Color)] {
-    [("使用中", max(0, volume.used - easy - caution), theme.mark(0)),
-     ("すぐ消せる", easy, theme.mark(1)),
-     ("要確認", caution, theme.mark(2)),
-     ("空き", volume.free, .primary.opacity(0.1))]
+@MainActor private func capacityParts(_ look: CapacityLook, _ theme: Theme) -> [(name: String, size: Int64, color: Color)] {
+    [("使用中", look.other, theme.mark(0)),
+     ("すぐ消せる", look.easy, theme.mark(1)),
+     ("要確認", look.caution, theme.mark(2)),
+     ("空き", look.free, .primary.opacity(0.1))]
 }
 
 struct CapacityRing: View {
     @Environment(AppModel.self) private var model
-    /// 現れる時に、12時の位置から描かれていく度合い
-    @State private var shown = 0.0
-    let volume: VolumeInfo
-    let easy: Int64
-    let caution: Int64
+    /// 12時の位置から描かれていく度合い
+    @State private var shown: Double
+    let look: CapacityLook
+
+    /// 描かれていく動きは、前に見せた値がない初回だけにする
+    init(look: CapacityLook, appearing: Bool) {
+        self.look = look
+        _shown = State(initialValue: appearing ? 0 : 1)
+    }
 
     var body: some View {
-        let parts = capacityParts(volume, easy, caution, model.theme), all = Double(max(1, volume.total))
+        let parts = capacityParts(look, model.theme), all = Double(max(1, look.total))
         ZStack {
             ForEach(parts.indices, id: \.self) { index in
                 let start = Double(parts[..<index].reduce(0) { $0 + $1.size }) / all
@@ -240,15 +271,14 @@ struct CapacityRing: View {
         }
         .rotationEffect(.degrees(-90))
         .padding(10)
-        .animation(.smooth(duration: 0.9), value: parts.map(\.size))
         .onAppear { withAnimation(.smooth(duration: 1.1)) { shown = 1 } }
         .frame(width: 156, height: 156)
         .overlay {
             VStack(spacing: 0) {
                 Text("空き").font(.caption).foregroundStyle(.secondary)
-                Text(ByteFormat.string(volume.free)).font(.title3.bold()).monospacedDigit()
-                    .contentTransition(.numericText()).animation(.smooth, value: volume.free)
-                Text("/ \(ByteFormat.string(volume.total))").font(.caption2).foregroundStyle(.secondary)
+                Text(ByteFormat.string(look.free)).font(.title3.bold()).monospacedDigit()
+                    .contentTransition(.numericText())
+                Text("/ \(ByteFormat.string(look.total))").font(.caption2).foregroundStyle(.secondary)
             }
         }
         .accessibilityHidden(true)
@@ -257,15 +287,13 @@ struct CapacityRing: View {
 
 struct CapacityLegend: View {
     @Environment(AppModel.self) private var model
-    let volume: VolumeInfo
-    let easy: Int64
-    let caution: Int64
+    let look: CapacityLook
     /// 候補を集め終わるまでは、0 と見間違えないように伏せる
     let ready: Bool
 
     var body: some View {
         HStack(spacing: 18) {
-            ForEach(capacityParts(volume, easy, caution, model.theme), id: \.name) { part in
+            ForEach(capacityParts(look, model.theme), id: \.name) { part in
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
                         Circle().fill(part.color).frame(width: 8, height: 8)
