@@ -199,7 +199,8 @@ private struct CandidateGroup: View {
                 HStack(spacing: 10) {
                     IconTile(symbol: symbol(candidate), color: Palette.safety(candidate.level))
                     VStack(alignment: .leading) {
-                        Text(candidate.title)
+                        // 1か所だけなら、何のものか分かる名前にする
+                        Text(paths.count == 1 && Self.generic.contains(candidate.title) ? name(paths[0]) : candidate.title)
                         Text(paths.count > 1 ? "\(Paths.short(candidate.detail))・\(count) / \(paths.count)か所" : Paths.short(candidate.detail))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }

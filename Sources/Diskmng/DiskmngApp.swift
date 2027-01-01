@@ -36,36 +36,69 @@ struct DiskmngApp: App {
                 }
         }
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("フォルダを選んでスキャン…") { model.chooseFolder() }.keyboardShortcut("o")
-                Button("スキャン") { model.refresh() }.keyboardShortcut("r").disabled(model.root == nil || model.isBusy)
-                Button("全体をスキャンし直す") { model.refresh(forceFull: true) }
-                    .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.root == nil || model.isBusy)
-            }
-            CommandGroup(after: .undoRedo) {
-                Button("検索…") { model.isSearching = true }.keyboardShortcut("k").disabled(model.tree == nil)
-                Button("削除を取り消す") { Task { await model.undoRemoval() } }
-                    .keyboardShortcut("z", modifiers: [.command, .option])
-                    .disabled(model.isBusy || model.lastRemoval?.trashed.isEmpty != false)
-            }
-            CommandMenu("表示項目") {
-                ForEach(Array(Section.allCases.enumerated()), id: \.element) { index, section in
-                    Button(section.rawValue) { model.section = section }
-                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
-                }
-                Divider()
-                ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
-                    Button(mode.title) { model.section = .disk; model.mode = mode }
-                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
-                }
-                Divider()
-                Button("上の階層へ") { model.goUp() }.keyboardShortcut(.upArrow)
-                Button("選んだものをゴミ箱に入れる") { Task { await model.remove(model.chosen, permanently: false) } }
-                    .keyboardShortcut(.delete).disabled(model.isBusy || model.chosen.isEmpty)
-            }
+            CommandGroup(replacing: .newItem) { ScanCommands().environment(model) }
+            CommandGroup(after: .undoRedo) { RemovalCommands().environment(model) }
+            CommandMenu("表示項目") { ViewCommands().environment(model) }
         }
 
         Settings { SettingsView().environment(model) }
+    }
+}
+
+// メニューの項目。アプリ本体の body で状態を読むと、選ぶたびに全部の画面が作り直されるので分ける
+
+private struct ScanCommands: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button("フォルダを選んでスキャン…") { model.chooseFolder() }.keyboardShortcut("o")
+        Button("スキャン") { model.refresh() }.keyboardShortcut("r").disabled(model.root == nil || model.isBusy)
+        Button("全体をスキャンし直す") { model.refresh(forceFull: true) }
+            .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.root == nil || model.isBusy)
+    }
+}
+
+private struct RemovalCommands: View {
+    @Environment(AppModel.self) fileprivate var model
+
+    var body: some View {
+        Button("検索…") { model.isSearching = true }.keyboardShortcut("k").disabled(model.tree == nil)
+        Button("削除を取り消す") { Task { await model.undoRemoval() } }
+            .keyboardShortcut("z", modifiers: [.command, .option])
+            .disabled(model.isBusy || model.lastRemoval?.trashed.isEmpty != false)
+        // 概要は初めから選ばれているものがあるので、うっかり全部を捨てないように対象にしない
+        Button("選んだものをゴミ箱に入れる", action: remove)
+            .keyboardShortcut(.delete)
+            .disabled(model.isBusy || model.section == .overview || model.chosen.isEmpty)
+    }
+}
+
+private extension RemovalCommands {
+    func remove() {
+        // 文字を打っている時の ⌘⌫ は、行の削除として扱う
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            editor.deleteToBeginningOfLine(nil)
+            return
+        }
+        Task { await model.remove(model.chosen, permanently: false) }
+    }
+}
+
+private struct ViewCommands: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ForEach(Array(Section.allCases.enumerated()), id: \.element) { index, section in
+            Button(section.rawValue) { model.section = section }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+        }
+        Divider()
+        ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
+            Button(mode.title) { model.section = .disk; model.mode = mode }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+        }
+        Divider()
+        Button("上の階層へ") { model.goUp() }.keyboardShortcut(.upArrow)
     }
 }
 

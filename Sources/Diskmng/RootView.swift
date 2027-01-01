@@ -136,9 +136,9 @@ extension EnvironmentValues {
     }
 }
 
+/// 画面ごとに項目を変えると、切り替えのたびに組み直されて遅くなる。どの画面でも同じものだけを置く
 private struct RootToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
-    @AppStorage("inspector") private var inspector = true
 
     private var targetName: String {
         guard let root = model.root else { return "対象を選ぶ" }
@@ -148,7 +148,6 @@ private struct RootToolbar: ToolbarContent {
     }
 
     var body: some ToolbarContent {
-        @Bindable var model = model
         ToolbarItem(placement: .navigation) {
             Menu {
                 TargetButtons()
@@ -157,15 +156,6 @@ private struct RootToolbar: ToolbarContent {
             }
             .disabled(model.isBusy)
             .labelStyle(.titleAndIcon)
-        }
-        if model.section == .disk, model.tree != nil {
-            ToolbarItem(placement: .principal) {
-                Picker("表示", selection: $model.mode) {
-                    ForEach(ViewMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
         }
         ToolbarItem {
             Button("検索", systemImage: "magnifyingglass") { model.isSearching = true }
@@ -180,11 +170,6 @@ private struct RootToolbar: ToolbarContent {
                     .labelStyle(.titleAndIcon)
                     .help("前回から変わった場所だけを調べ直します")
                     .disabled(model.root == nil || model.isBusy)
-            }
-        }
-        if model.section == .disk, model.tree != nil {
-            ToolbarItem {
-                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }.buttonStyle(.automatic)
             }
         }
     }
@@ -218,12 +203,13 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 104, height: 104)
                 .accessibilityHidden(true)
             VStack(spacing: 8) {
                 Text("ディスクの空きを取り戻しましょう").font(.largeTitle.bold())
                 Text("何が場所を取っているかを調べ、消してよいものを理由つきで示します。\nスキャンは読み取るだけで、何も消しません。")
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.secondary)
             }
             Button {
@@ -241,7 +227,7 @@ struct WelcomeView: View {
             Text("ファイルの量によって、数十秒から1分ほどかかります").font(.caption).foregroundStyle(.secondary)
             if !model.hasFullDiskAccess { AccessNotice().frame(maxWidth: 520) }
         }
-        .padding(40)
+        .padding(24)
     }
 }
 

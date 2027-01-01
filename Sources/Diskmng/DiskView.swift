@@ -46,6 +46,7 @@ struct DiskView: View {
             node = n.parent
         }
         return HStack(spacing: 10) {
+            PillPicker(selection: $model.mode, options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")])
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     ForEach(chain, id: \.path) { node in
@@ -57,15 +58,20 @@ struct DiskView: View {
             }
             Spacer()
             if model.mode == .treemap {
-                Button("展開をすべて閉じる") { model.unfolded = [] }.disabled(model.unfolded.isEmpty)
+                if !model.unfolded.isEmpty { Button("展開を閉じる") { model.unfolded = [] } }
             }
             if model.mode != .list {
-                Picker("色分け", selection: $model.colorMode) {
-                    ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
+                Menu("色: \(model.colorMode.rawValue)") {
+                    Picker("色分け", selection: $model.colorMode) {
+                        ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.inline)
                 }
-                .fixedSize()
+                .menuStyle(.borderlessButton).fixedSize()
             }
             Text(ByteFormat.string(model.current?.size ?? 0)).monospacedDigit().bold()
+            Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }
+                .labelStyle(.iconOnly).buttonStyle(.borderless).help("右の情報を出すか隠す")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

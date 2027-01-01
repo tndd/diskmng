@@ -204,7 +204,7 @@ struct ActionBar<Content: View>: View {
 
     private func plate(_ row: some View) -> some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return row.background(.regularMaterial, in: shape)
+        return row.background(.thickMaterial, in: shape)
             .overlay { shape.strokeBorder(.primary.opacity(0.1)) }
             .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
     }

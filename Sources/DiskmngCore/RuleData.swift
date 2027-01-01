@@ -9,7 +9,7 @@ struct RuleDefinition {
     var reason: String
     /// 隣にこのいずれかがある場合だけ該当する
     var siblings: [String] = []
-    /// 開発者向けの一覧に出す
+    /// 概要の候補に出す
     var developer = false
     /// 中にこれがあるフォルダに該当する(path は使わない)
     var marker: String? = nil
