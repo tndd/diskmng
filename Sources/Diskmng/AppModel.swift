@@ -4,15 +4,11 @@ import Observation
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "概要", disk = "ディスク", files = "大きなファイル", apps = "アプリ", growth = "増加", developer = "開発者向け"
+    case overview = "概要", disk = "ディスク", files = "大きなファイル", apps = "アプリ", growth = "増加"
     var id: String { rawValue }
     /// 左の細い柱に出す短い名前
     var short: String {
-        switch self {
-        case .files: "ファイル"
-        case .developer: "開発"
-        default: rawValue
-        }
+        self == .files ? "ファイル" : rawValue
     }
 }
 

@@ -52,24 +52,30 @@ public struct AppCatalog: Sendable {
         return node.size
     }
 
-    private func bundles(in folder: String) -> [(path: String, name: String, bundleID: String)] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-        return names.filter { $0.hasSuffix(".app") }.compactMap { file in
-            let path = folder + "/" + file
-            guard let data = FileManager.default.contents(atPath: path + "/Contents/Info.plist"),
-                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let bundleID = info["CFBundleIdentifier"] as? String else { return nil }
-            return (path, String(file.dropLast(4)), bundleID)
-        }
+    private func bundle(at path: String) -> (path: String, name: String, bundleID: String)? {
+        guard path.hasSuffix(".app"), let data = FileManager.default.contents(atPath: path + "/Contents/Info.plist"),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let bundleID = info["CFBundleIdentifier"] as? String else { return nil }
+        return (path, String((path as NSString).lastPathComponent.dropLast(4)), bundleID)
     }
 
-    public func apps(measure: Bool = true) -> [AppInfo] {
-        applicationFolders.flatMap { bundles(in: $0) }.map { bundle in
+    private func bundles(in folder: String) -> [(path: String, name: String, bundleID: String)] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        return names.compactMap { bundle(at: folder + "/" + $0) }
+    }
+
+    /// アプリ1つの情報。アプリでなければ nil
+    public func app(at path: String) -> AppInfo? {
+        bundle(at: path).map { bundle in
             let item = MDItemCreate(nil, bundle.path as CFString)
             let lastUsed = item.flatMap { MDItemCopyAttribute($0, kMDItemLastUsedDate) as? Date }
             return AppInfo(path: bundle.path, name: bundle.name, bundleID: bundle.bundleID,
-                           size: measure ? Self.folderSize(bundle.path) : 0, lastUsed: lastUsed)
+                           size: Self.folderSize(bundle.path), lastUsed: lastUsed)
         }
+    }
+
+    public func apps() -> [AppInfo] {
+        applicationFolders.flatMap { bundles(in: $0) }.compactMap { app(at: $0.path) }
     }
 
     static func confidence(entry: String, location: String, bundleID: String, name: String) -> RelatedFile.Confidence? {

@@ -93,7 +93,6 @@ struct RootView: View {
             case .disk: DiskView()
             case .files: LargeFilesView()
             case .growth: GrowthView()
-            case .developer: DeveloperView()
             case .apps: EmptyView()
             }
         }

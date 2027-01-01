@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// フォルダの中身の要約。かごに入れた後で増えたり書き換わったりしていないかを比べる
+/// フォルダの中身の要約。走査した後で増えたり書き換わったりしていないかを比べる
 public struct Contents: Sendable, Hashable {
     public var files: Int
     public var modified: Int64
@@ -35,7 +35,7 @@ public struct Contents: Sendable, Hashable {
     }
 }
 
-/// 回収かごの1項目。追加した時点の実体を覚えておく
+/// 削除する1項目。選んだ時点の実体を覚えておく
 public struct CartItem: Sendable, Identifiable, Hashable {
     public var path: String
     public var size: Int64
@@ -80,14 +80,17 @@ public struct RemovalResult: Sendable {
 public struct Trash: Sendable {
     public let rules: SafetyRules
     public let store: Store?
+    /// 走査した結果。中に写真ライブラリがないかを、ディスクを読まずに調べるのに使う
+    public let tree: DirNode?
 
     /// LaunchAgents のジョブを停止する。停止できなかった場合は false
     let stopAgent: @Sendable (String) -> Bool
 
-    public init(rules: SafetyRules, store: Store?,
+    public init(rules: SafetyRules, store: Store?, tree: DirNode? = nil,
                 stopAgent: @escaping @Sendable (String) -> Bool = { LaunchAgents.stop($0) }) {
         self.rules = rules
         self.store = store
+        self.tree = tree
         self.stopAgent = stopAgent
     }
 
@@ -103,8 +106,18 @@ public struct Trash: Sendable {
                 return "途中にリンクがあり、実際の場所が異なります"
             }
         }
-        if containsPhotoLibrary(path, depth: 3) { return "中に写真ライブラリがあります" }
-        return nil
+        let scanned = tree?.node(at: path)
+        if let scanned {
+            var found = false
+            scanned.walk { node in
+                if node.name.hasSuffix(".photoslibrary") { found = true }
+                return !found
+            }
+            if found { return "中に写真ライブラリがあります" }
+        }
+        // 走査した後に作られたものも見つける。走査済みのキャッシュは浅い所だけにし、ほかは全部の階層を調べる
+        let depth = scanned != nil && verdict.level == .regenerable ? 3 : Int.max
+        return containsPhotoLibrary(path, depth: depth) ? "中に写真ライブラリがあります" : nil
     }
 
     private func containsPhotoLibrary(_ path: String, depth: Int) -> Bool {
@@ -115,13 +128,16 @@ public struct Trash: Sendable {
         }
     }
 
-    public func remove(_ items: [CartItem], permanently: Bool) -> RemovalResult {
+    /// progress には、処理を終えた数を渡す
+    public func remove(_ items: [CartItem], permanently: Bool,
+                       progress: (Int) -> Void = { _ in }) -> RemovalResult {
         var result = RemovalResult()
         let volume = items.first.map { ($0.path as NSString).deletingLastPathComponent }
         let before = volume.flatMap { VolumeInfo(path: $0)?.free }
 
         // 親から順に消し、親に含まれる項目は重ねて数えない
-        for item in items.sorted(by: { $0.path.count < $1.path.count }) {
+        for (index, item) in items.sorted(by: { $0.path.count < $1.path.count }).enumerated() {
+            defer { progress(index + 1) }
             if result.removed.contains(where: { item.path.hasPrefix($0.path + "/") }) { continue }
             if let reason = refusal(item.path) {
                 result.failed.append((item, reason))

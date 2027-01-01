@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Safety: String, Sendable, CaseIterable {
+public enum Safety: String, Sendable, CaseIterable, Codable {
     case regenerable = "再生成される"
     case caution = "要確認"
     case protected = "触らない"
@@ -103,7 +103,7 @@ public struct SafetyRules: Sendable {
         ($0.path as NSString).lastPathComponent
     })
 
-    /// 開発者向けの一覧に出すフォルダそのもの(中の項目は含まない)。
+    /// 概要の候補に出す、開発で溜まるフォルダそのもの(中の項目は含まない)。
     /// 全フォルダに対して呼ぶので、親は辿らない
     public func developerArtifact(_ path: String) -> Verdict? {
         guard let rule = ruleDefinitions.first(where: { $0.developer && matches($0, path) }),

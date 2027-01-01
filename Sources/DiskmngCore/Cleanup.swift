@@ -1,34 +1,38 @@
 import Foundation
 
-/// 作り直せる生成物など、開発で溜まるフォルダ
-public struct DeveloperArtifact: Identifiable, Sendable {
-    public var path: String
-    public var size: Int64
-    /// 生成物自身を除いた、プロジェクトの最終更新
-    public var touched: Int64
-    public var verdict: Verdict
-    public var id: String { path }
-}
-
-/// 概要に出す「消せる候補」の1行。複数の場所をまとめて持てる
-public struct Candidate: Identifiable, Sendable {
+/// 概要に出す「消せる候補」の1行。複数の場所をまとめて持ち、場所ごとに選べる
+public struct Candidate: Identifiable, Sendable, Codable {
+    public enum Group: String, Sendable, Codable {
+        /// すぐ消せる
+        case easy
+        /// 確かめてから消す
+        case caution
+        /// 作り直せるが、最近触っているプロジェクトのもの。消すと次のビルドが遅くなる
+        case active
+    }
+    public struct Place: Identifiable, Sendable, Codable, Hashable {
+        public var path: String
+        public var size: Int64
+        public var id: String { path }
+    }
     public var id: String
     public var title: String
     public var detail: String
     public var level: Safety
-    public var paths: [String] = []
-    public var size: Int64 = 0
+    public var group: Group
+    /// 大きい順
+    public var places: [Place] = []
 
-    mutating func add(_ path: String, _ bytes: Int64) {
-        paths.append(path)
-        size += bytes
-    }
+    public var size: Int64 { places.reduce(0) { $0 + $1.size } }
+    public var paths: [String] { places.map(\.path) }
 }
 
 public enum Cleanup {
     /// これだけ触っていないプロジェクトの生成物を候補にする
     public static let staleAge: Int64 = 180 * 86_400
     static let oldDownloadAge: Int64 = 365 * 86_400
+    /// 使っているプロジェクトの生成物は、これより小さければ挙げない
+    static let activeMinimum: Int64 = 10_000_000
 
     /// 中のファイルを1つだけ消すと壊れるフォルダ
     private static let bundles = [".app", ".framework", ".photoslibrary", ".xcodeproj", ".git"]
@@ -39,36 +43,24 @@ public enum Cleanup {
                    parent?.children.filter { $0 !== node }.map(\.modified).max() ?? 0)
     }
 
-    public static func artifacts(_ tree: DirNode, rules: SafetyRules,
-                                 minimum: Int64 = 10_000_000) -> [DeveloperArtifact] {
-        var result: [DeveloperArtifact] = []
-        tree.walk { node in
-            guard node.parent == nil || SafetyRules.developerNames.contains(node.name),
-                  let verdict = rules.developerArtifact(Paths.display(node.path)) else { return true }
-            if node.size >= minimum {
-                result.append(DeveloperArtifact(path: node.path, size: node.size, touched: touched(node),
-                                                verdict: verdict))
-            }
-            return false
-        }
-        return result.sorted { $0.size > $1.size }
-    }
-
     /// 消せる候補。大きい順で、minimum に満たないものは出さない
     public static func candidates(_ tree: DirNode, rules: SafetyRules, now: Date = Date(),
                                   minimum: Int64 = 100_000_000,
                                   exists: (String) -> Bool = { _ in true }) -> [Candidate] {
         let time = Int64(now.timeIntervalSince1970)
         var found: [String: Candidate] = [:]
-        func add(_ id: String, _ title: String, _ detail: String, _ level: Safety, _ path: String, _ size: Int64) {
-            guard exists(path) else { return }
-            found[id, default: Candidate(id: id, title: title, detail: detail, level: level)].add(path, size)
+        func add(_ id: String, _ title: String, _ detail: String, _ level: Safety, _ path: String, _ size: Int64,
+                 group: Candidate.Group? = nil) {
+            guard level != .protected, exists(path) else { return }
+            found[id, default: Candidate(id: id, title: title, detail: detail, level: level,
+                                         group: group ?? (level == .regenerable ? .easy : .caution))]
+                .places.append(.init(path: path, size: size))
         }
 
         // 丸ごとではなく中身を消す場所
         let contents = [rules.home + "/Library/Caches": ("ユーザーのキャッシュ", "caches"),
                         rules.home + "/Library/Logs": ("ログ", "logs")]
-        let names = SafetyRules.developerNames.union(["Caches", "Logs", "Downloads"])
+        let names = SafetyRules.developerNames.union(["Caches", "Logs", "Downloads", ".cache"])
         tree.walk { node in
             // パスの組み立てと照合は遅いので、関係する名前のフォルダだけで行う。
             // 走査の対象そのものの名前は絶対パスなので、必ず調べる
@@ -78,6 +70,19 @@ public enum Cleanup {
                 for item in Items.children(of: node, listFiles: true)
                 where item.kind != .rest && !item.name.hasPrefix("com.apple.") {
                     add(id, title, path, .regenerable, item.path, item.size)
+                }
+                return false
+            }
+            if path == rules.home + "/.cache" {
+                // AI のモデルのように取り直すのが大変なものも入るので、中を1つずつ判定する
+                for item in Items.children(of: node, listFiles: true) where item.kind != .rest {
+                    let inside = Paths.display(item.path), verdict = rules.verdict(for: inside)
+                    if verdict.level == .regenerable {
+                        add("tools", "ツールのキャッシュ", path, .regenerable, item.path, item.size)
+                    } else {
+                        add(item.path, rules.developerArtifact(inside)?.title ?? item.name, inside, verdict.level,
+                            item.path, item.size)
+                    }
                 }
                 return false
             }
@@ -93,14 +98,20 @@ public enum Cleanup {
             if ["node_modules", "target", ".build", "build", ".cxx", ".venv"].contains(name) {
                 if time - touched(node) > staleAge {
                     add("stale:" + name, name, "半年以上触っていないプロジェクト", verdict.level, node.path, node.size)
+                } else if node.size >= activeMinimum {
+                    add("active:" + name, name, "最近触っているプロジェクト", verdict.level, node.path, node.size,
+                        group: .active)
                 }
             } else {
                 add(node.path, verdict.title ?? name, path, verdict.level, node.path, node.size)
             }
             return false
         }
-        return found.values.filter { $0.size >= minimum && $0.level != .protected }
-            .sorted { ($0.size, $1.id) > ($1.size, $0.id) }
+        return found.values.map { candidate in
+            var candidate = candidate
+            candidate.places.sort { ($0.size, $1.path) > ($1.size, $0.path) }
+            return candidate
+        }.filter { $0.size >= minimum }.sorted { ($0.size, $1.id) > ($1.size, $0.id) }
     }
 
     /// 走査で見つけた大きいファイル。大きい順。
