@@ -149,11 +149,15 @@ public final class Store: @unchecked Sendable {
     public func loadTree(root: String) throws -> DirNode? {
         lock.lock()
         defer { lock.unlock() }
-        var nodes: [Int64: DirNode] = [:]
+        // 番号で直接引けるように、配列に置く
+        var last: Int64 = 0
+        try query("SELECT MAX(id) FROM dirs WHERE root=?", [.text(root)]) { last = sqlite3_column_int64($0, 0) }
+        var nodes = [DirNode?](repeating: nil, count: Int(last) + 1)
+        func node(_ id: Int64) -> DirNode? { nodes.indices.contains(Int(id)) ? nodes[Int(id)] : nil }
         var top: DirNode?
         try query("SELECT id,parent,name,size,files,recent,modified,unreadable,inodes,created FROM dirs WHERE root=? ORDER BY id",
                   [.text(root)]) { s in
-            let parent = nodes[sqlite3_column_int64(s, 1)]
+            let id = sqlite3_column_int64(s, 0), parent = node(sqlite3_column_int64(s, 1))
             let node = DirNode(name: text(s, 2), parent: parent)
             node.ownSize = sqlite3_column_int64(s, 3)
             node.ownFiles = Int(sqlite3_column_int64(s, 4))
@@ -161,9 +165,10 @@ public final class Store: @unchecked Sendable {
             node.ownModified = sqlite3_column_int64(s, 6)
             node.unreadable = sqlite3_column_int(s, 7) != 0
             if let bytes = sqlite3_column_blob(s, 8) {
-                let raw = UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(s, 8)))
-                node.inodes = stride(from: 0, to: raw.count, by: 8).map {
-                    raw.loadUnaligned(fromByteOffset: $0, as: UInt64.self)
+                let size = Int(sqlite3_column_bytes(s, 8))
+                node.inodes = [UInt64](unsafeUninitializedCapacity: size / 8) { buffer, count in
+                    memcpy(buffer.baseAddress!, bytes, size)
+                    count = size / 8
                 }
             }
             if let bytes = sqlite3_column_blob(s, 9) {
@@ -173,101 +178,146 @@ public final class Store: @unchecked Sendable {
                                  bytes: raw.loadUnaligned(fromByteOffset: $0 + 8, as: Int64.self))
                 }
             }
-            nodes[sqlite3_column_int64(s, 0)] = node
+            node.rowID = id
+            node.dirty = false
+            nodes[Int(id)] = node
             if let parent { parent.children.append(node) } else { top = node }
         }
         try query("SELECT dir,name,size,modified FROM big_files WHERE root=?", [.text(root)]) { s in
-            nodes[sqlite3_column_int64(s, 0)]?.bigFiles.append(BigFile(
+            node(sqlite3_column_int64(s, 0))?.bigFiles.append(BigFile(
                 name: text(s, 1), size: sqlite3_column_int64(s, 2), modified: sqlite3_column_int64(s, 3)))
         }
         try query("SELECT dir,name,inode,size,modified,recent FROM links WHERE root=? ORDER BY rowid",
                   [.text(root)]) { s in
-            nodes[sqlite3_column_int64(s, 0)]?.links.append(LinkedFile(
+            node(sqlite3_column_int64(s, 0))?.links.append(LinkedFile(
                 name: text(s, 1), inode: UInt64(bitPattern: sqlite3_column_int64(s, 2)),
                 size: sqlite3_column_int64(s, 3), modified: sqlite3_column_int64(s, 4),
                 recent: sqlite3_column_int(s, 5) != 0))
         }
+        top?.savedAs = try lastSnapshot(root: root)
         top?.aggregate()
         return top
     }
 
-    /// 走査結果と、その時点の履歴を保存する
+    private func lastSnapshot(root: String) throws -> Int64 {
+        var id: Int64 = 0
+        try query("SELECT MAX(id) FROM snapshots WHERE root=?", [.text(root)]) { id = sqlite3_column_int64($0, 0) }
+        return id
+    }
+
+    /// 走査結果と、その時点の履歴を保存する。
+    /// incremental なら、前回の記録から変わったフォルダの行だけを書く。前回の記録を元にした木でなければ全部を書く
     @discardableResult
-    public func save(_ tree: DirNode, snapshot: Snapshot) throws -> Int64 {
+    public func save(_ tree: DirNode, snapshot: Snapshot, incremental: Bool = false) throws -> Int64 {
         lock.lock()
         defer { lock.unlock() }
         let previous = try sizes(root: snapshot.root, at: nil)
         try exec("BEGIN IMMEDIATE")
         do {
-            let root = Value.text(snapshot.root)
-            try run("DELETE FROM dirs WHERE root=?", [root])
-            try run("DELETE FROM big_files WHERE root=?", [root])
-            try run("DELETE FROM links WHERE root=?", [root])
+            let partial = try incremental && tree.savedAs > 0 && tree.savedAs == lastSnapshot(root: snapshot.root)
             try run("INSERT INTO snapshots(root,time,uuid,event_id,used,full_time) VALUES(?,?,?,?,?,?)", [
-                root, .real(snapshot.time.timeIntervalSince1970), .text(snapshot.uuid),
+                .text(snapshot.root), .real(snapshot.time.timeIntervalSince1970), .text(snapshot.uuid),
                 .int(Int64(bitPattern: snapshot.eventID)), .int(snapshot.used),
                 .real(snapshot.fullScanTime.timeIntervalSince1970),
             ])
             let id = sqlite3_last_insert_rowid(db)
-
-            let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?,?,?)")
-            let big = try prepare("INSERT INTO big_files VALUES(?,?,?,?,?)")
-            let history = try prepare("INSERT OR REPLACE INTO dir_history VALUES(?,?,?)")
-            let link = try prepare("INSERT INTO links VALUES(?,?,?,?,?,?,?)")
-            defer { [dir, big, history, link].forEach { sqlite3_finalize($0) } }
-
-            var next: Int64 = 0
-            var seen = Set<String>()
-            var failure: Error?
-            func insert(_ node: DirNode, parent: Int64, path: String) {
-                guard failure == nil else { return }
-                next += 1
-                let current = next
-                do {
-                    try step(dir, [root, .int(current), .int(parent), .text(node.name), .int(node.ownSize),
-                                   .int(Int64(node.ownFiles)), .int(node.ownRecent), .int(node.ownModified),
-                                   .int(node.unreadable ? 1 : 0),
-                                   .blob(node.inodes.withUnsafeBytes { Data($0) }),
-                                   .blob(node.created.flatMap { [Int64($0.day), $0.bytes] }.withUnsafeBytes { Data($0) })])
-                    for file in node.bigFiles {
-                        try step(big, [root, .int(current), .text(file.name), .int(file.size), .int(file.modified)])
-                        // 大きいファイルは、フォルダと同じように移り変わりも残す
-                        let filePath = path.hasSuffix("/") ? path + file.name : path + "/" + file.name
-                        seen.insert(filePath)
-                        let old = previous[filePath]
-                        if old == nil || abs(file.size - old!) >= historyDelta {
-                            try step(history, [.int(id), .text(filePath), .int(file.size)])
-                        }
-                    }
-                    for file in node.links {
-                        try step(link, [root, .int(current), .text(file.name), .int(Int64(bitPattern: file.inode)),
-                                        .int(file.size), .int(file.modified), .int(file.recent ? 1 : 0)])
-                    }
-                    let old = previous[path]
-                    if node.size >= historyMinimum {
-                        seen.insert(path)
-                        if old == nil || abs(node.size - old!) >= historyDelta {
-                            try step(history, [.int(id), .text(path), .int(node.size)])
-                        }
-                    }
-                } catch { failure = error }
-                for child in node.children {
-                    insert(child, parent: current,
-                           path: path.hasSuffix("/") ? path + child.name : path + "/" + child.name)
-                }
-            }
-            insert(tree, parent: 0, path: tree.path)
-            if let failure { throw failure }
-            // 消えた、または小さくなったフォルダは 0 として記録する
-            for (path, size) in previous where size > 0 && !seen.contains(path) {
-                try step(history, [.int(id), .text(path), .int(0)])
-            }
+            try write(tree, root: snapshot.root, partial: partial)
+            try writeHistory(tree, snapshot: id, previous: previous)
             try exec("COMMIT")
+            tree.savedAs = id
             return id
         } catch {
             try? exec("ROLLBACK")
             throw error
         }
+    }
+
+    /// フォルダの行を書く。partial なら、消えた行を除き、変わった行だけを書き直す
+    private func write(_ tree: DirNode, root: String, partial: Bool) throws {
+        let key = Value.text(root)
+        var next: Int64 = 0
+        if partial {
+            var saved: [Int64] = []
+            try query("SELECT id FROM dirs WHERE root=?", [key]) { saved.append(sqlite3_column_int64($0, 0)) }
+            next = saved.max() ?? 0
+            var alive = [Bool](repeating: false, count: Int(next) + 1)
+            var stale = Set<Int64>()
+            tree.walk { node in
+                guard node.rowID > 0 else { return true }
+                alive[Int(node.rowID)] = true
+                if node.dirty { stale.insert(node.rowID) }
+                return true
+            }
+            stale.formUnion(saved.filter { !alive[Int($0)] })
+            if !stale.isEmpty {
+                // 下の2つの表には索引がないので、対象を一時的な表に入れて1回で消す
+                try exec("CREATE TEMP TABLE IF NOT EXISTS stale(id INTEGER PRIMARY KEY); DELETE FROM stale")
+                let insert = try prepare("INSERT INTO stale VALUES(?)")
+                defer { sqlite3_finalize(insert) }
+                for id in stale { try step(insert, [.int(id)]) }
+                try run("DELETE FROM dirs WHERE root=? AND id IN (SELECT id FROM stale)", [key])
+                try run("DELETE FROM big_files WHERE root=? AND dir IN (SELECT id FROM stale)", [key])
+                try run("DELETE FROM links WHERE root=? AND dir IN (SELECT id FROM stale)", [key])
+            }
+        } else {
+            for table in ["dirs", "big_files", "links"] { try run("DELETE FROM \(table) WHERE root=?", [key]) }
+        }
+
+        let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        let big = try prepare("INSERT INTO big_files VALUES(?,?,?,?,?)")
+        let link = try prepare("INSERT INTO links VALUES(?,?,?,?,?,?,?)")
+        defer { [dir, big, link].forEach { sqlite3_finalize($0) } }
+        // 読み込む時に親が先に来るように、親より大きい番号を付ける
+        func insert(_ node: DirNode, parent: Int64) throws {
+            let fresh = !partial || node.rowID == 0
+            if fresh {
+                next += 1
+                node.rowID = next
+            }
+            if fresh || node.dirty {
+                let id = node.rowID
+                try step(dir, [key, .int(id), .int(parent), .text(node.name), .int(node.ownSize),
+                               .int(Int64(node.ownFiles)), .int(node.ownRecent), .int(node.ownModified),
+                               .int(node.unreadable ? 1 : 0),
+                               .blob(node.inodes.withUnsafeBytes { Data($0) }),
+                               .blob(node.created.flatMap { [Int64($0.day), $0.bytes] }.withUnsafeBytes { Data($0) })])
+                for file in node.bigFiles {
+                    try step(big, [key, .int(id), .text(file.name), .int(file.size), .int(file.modified)])
+                }
+                for file in node.links {
+                    try step(link, [key, .int(id), .text(file.name), .int(Int64(bitPattern: file.inode)),
+                                    .int(file.size), .int(file.modified), .int(file.recent ? 1 : 0)])
+                }
+                node.dirty = false
+            }
+            for child in node.children { try insert(child, parent: node.rowID) }
+        }
+        try insert(tree, parent: 0)
+    }
+
+    /// 大きいフォルダとファイルのうち、大きさが変わったものだけを履歴に残す
+    private func writeHistory(_ tree: DirNode, snapshot id: Int64, previous: [String: Int64]) throws {
+        let history = try prepare("INSERT OR REPLACE INTO dir_history VALUES(?,?,?)")
+        defer { sqlite3_finalize(history) }
+        var seen = Set<String>(), failure: Error?
+        func record(_ path: String, _ size: Int64) {
+            seen.insert(path)
+            if let old = previous[path], abs(size - old) < historyDelta { return }
+            do { try step(history, [.int(id), .text(path), .int(size)]) } catch { failure = error }
+        }
+        tree.walkPaths { node, path in
+            // 親は中身より小さくならないので、小さいフォルダの中は見なくてよい
+            guard failure == nil, node.size >= historyMinimum else { return false }
+            record(path, node.size)
+            let base = path.hasSuffix("/") ? path : path + "/"
+            for file in node.bigFiles { record(base + file.name, file.size) }
+            return true
+        }
+        // 消えた、または小さくなったフォルダは 0 として記録する
+        for (path, size) in previous where size > 0 && !seen.contains(path) && failure == nil {
+            do { try step(history, [.int(id), .text(path), .int(0)]) } catch { failure = error }
+        }
+        if let failure { throw failure }
     }
 
     /// 指定した記録の時点での、フォルダごとの合計(snapshot が nil なら最新)
