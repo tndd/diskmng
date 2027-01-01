@@ -10,6 +10,8 @@ public enum Safety: String, Sendable, CaseIterable {
 public struct Verdict: Sendable {
     public var level: Safety
     public var reason: String
+    /// 一覧に出す名前。nil ならフォルダ名
+    public var title: String? = nil
 }
 
 public struct SafetyRules: Sendable {
@@ -33,7 +35,7 @@ public struct SafetyRules: Sendable {
     /// 中身も含めて削除できない場所
     private var protectedTrees: [String] {
         ["/System", "/bin", "/sbin", "/usr/bin", "/usr/lib", "/usr/libexec", "/usr/sbin", "/usr/share",
-         "/private/var/db", "/private/etc", "/Library/Keychains", "/Library/Apple",
+         "/private/var/db", "/private/var/vm", "/private/etc", "/Library/Keychains", "/Library/Apple",
          home + "/Library/Keychains", home + "/Library/Mobile Documents"]
     }
 
@@ -63,19 +65,37 @@ public struct SafetyRules: Sendable {
     /// path かその親に該当する、一番深いルール
     private func match(_ path: String) -> RuleDefinition? {
         var folder = path
+        var marked: RuleDefinition?
         while folder.count > 1 {
-            let name = (folder as NSString).lastPathComponent
-            let parent = (folder as NSString).deletingLastPathComponent
-            for rule in ruleDefinitions {
-                if rule.path.hasPrefix("~") {
-                    if expand(rule.path) == folder { return rule }
-                } else if rule.path == name, rule.siblings.contains(where: { exists(parent + "/" + $0) }) {
+            if let rule = ruleDefinitions.first(where: { matches($0, folder) }) {
+                // 中身の目印だけのルールは、上が「再生成される」なら(キャッシュの中の取得物など)そちらに従う
+                if rule.marker != nil {
+                    marked = marked ?? rule
+                } else if let marked {
+                    return rule.level == .regenerable ? rule : marked
+                } else {
                     return rule
                 }
             }
-            folder = parent
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        if let marked { return marked }
+        // ホーム直下の隠しフォルダは、道具の設定とデータの置き場所
+        if path.hasPrefix(home + "/.") {
+            return RuleDefinition(path: "", level: .caution, reason: "道具の設定やデータが入る隠しフォルダです")
         }
         return nil
+    }
+
+    /// folder そのものがルールに該当するか
+    private func matches(_ rule: RuleDefinition, _ folder: String) -> Bool {
+        if let marker = rule.marker { return folder != home && exists(folder + "/" + marker) }
+        if rule.path.hasPrefix("~") { return expand(rule.path) == folder }
+        if rule.path.hasPrefix("/") { return rule.path == folder }
+        if rule.path.hasPrefix("*/") { return folder.hasSuffix(String(rule.path.dropFirst())) }
+        guard (folder as NSString).lastPathComponent == rule.path else { return false }
+        let parent = (folder as NSString).deletingLastPathComponent
+        return rule.siblings.contains { exists(parent + "/" + $0) }
     }
 
     /// developerArtifact が該当し得るフォルダ名。全フォルダを調べる時に、先に名前で絞るために使う
@@ -86,19 +106,9 @@ public struct SafetyRules: Sendable {
     /// 開発者向けの一覧に出すフォルダそのもの(中の項目は含まない)。
     /// 全フォルダに対して呼ぶので、親は辿らない
     public func developerArtifact(_ path: String) -> Verdict? {
-        let name = (path as NSString).lastPathComponent
-        for rule in ruleDefinitions where rule.developer {
-            if rule.path.hasPrefix("~") {
-                guard expand(rule.path) == path else { continue }
-            } else {
-                guard rule.path == name else { continue }
-                let parent = (path as NSString).deletingLastPathComponent
-                guard rule.siblings.contains(where: { exists(parent + "/" + $0) }) else { continue }
-            }
-            guard verdict(for: path).level != .protected else { return nil }
-            return Verdict(level: rule.level, reason: rule.reason)
-        }
-        return nil
+        guard let rule = ruleDefinitions.first(where: { $0.developer && matches($0, path) }),
+              verdict(for: path).level != .protected else { return nil }
+        return Verdict(level: rule.level, reason: rule.reason, title: rule.title)
     }
 
     public func isCache(_ path: String) -> Bool {

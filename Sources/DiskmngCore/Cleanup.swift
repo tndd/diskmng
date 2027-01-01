@@ -33,13 +33,6 @@ public enum Cleanup {
     /// 中のファイルを1つだけ消すと壊れるフォルダ
     private static let bundles = [".app", ".framework", ".photoslibrary", ".xcodeproj", ".git"]
 
-    private static let titles = [
-        "DerivedData": "Xcode の DerivedData", "iOS DeviceSupport": "実機のサポートファイル",
-        "Caches": "シミュレータのキャッシュ", "Devices": "シミュレータのデータ", "avd": "Android エミュレータ",
-        "com.docker.docker": "Docker のデータ", "_cacache": "npm のキャッシュ",
-        "caches": "Gradle のキャッシュ", "registry": "Cargo のクレート", ".cache": "ツールのキャッシュ",
-    ]
-
     private static func touched(_ node: DirNode) -> Int64 {
         let parent = node.parent
         return max(parent?.ownModified ?? node.modified,
@@ -97,12 +90,12 @@ public enum Cleanup {
             }
             guard let verdict = rules.developerArtifact(path) else { return true }
             let name = (path as NSString).lastPathComponent
-            if ["node_modules", "target", ".build", "build", ".venv"].contains(name) {
+            if ["node_modules", "target", ".build", "build", ".cxx", ".venv"].contains(name) {
                 if time - touched(node) > staleAge {
                     add("stale:" + name, name, "半年以上触っていないプロジェクト", verdict.level, node.path, node.size)
                 }
             } else {
-                add(node.path, titles[name] ?? name, path, verdict.level, node.path, node.size)
+                add(node.path, verdict.title ?? name, path, verdict.level, node.path, node.size)
             }
             return false
         }
