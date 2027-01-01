@@ -78,6 +78,11 @@ public struct SafetyRules: Sendable {
         return nil
     }
 
+    /// developerArtifact が該当し得るフォルダ名。全フォルダを調べる時に、先に名前で絞るために使う
+    static let developerNames = Set(ruleDefinitions.filter(\.developer).map {
+        ($0.path as NSString).lastPathComponent
+    })
+
     /// 開発者向けの一覧に出すフォルダそのもの(中の項目は含まない)。
     /// 全フォルダに対して呼ぶので、親は辿らない
     public func developerArtifact(_ path: String) -> Verdict? {

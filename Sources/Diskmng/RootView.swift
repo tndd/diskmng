@@ -13,18 +13,21 @@ struct RootView: View {
             ) { section in
                 SidebarLabel(section: section).tag(section)
             }
-            .environment(\.sidebarRowSize, .large)
+            .environment(\.sidebarRowSize, .medium)
             .safeAreaInset(edge: .bottom, spacing: 0) { developerRow }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 220)
+            .navigationSplitViewColumnWidth(min: 150, ideal: 190)
         } detail: {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(.smooth(duration: 0.5), value: isBuilding)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
+                        if model.lastRemoval != nil || model.emptied != nil { RemovalBanner() }
                         if !model.cart.isEmpty && model.section != .overview { CartBar() }
-                        if model.isScanning { scanBar }
+                        if model.isScanning && !isBuilding { ScanPill() }
                     }
                 }
+                .buttonStyle(PillStyle())
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
                         Menu {
@@ -32,15 +35,17 @@ struct RootView: View {
                         } label: {
                             Label(targetName, systemImage: "folder")
                         }
-                        .disabled(model.isScanning)
+                        .disabled(model.isBusy)
                         .labelStyle(.titleAndIcon)
                     }
                     ToolbarItem {
                         if model.isScanning {
                             Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
                         } else {
-                            Button("更新", systemImage: "arrow.clockwise") { model.refresh() }
-                                .disabled(model.root == nil)
+                            Button("スキャン", systemImage: "arrow.clockwise") { model.refresh() }
+                                .labelStyle(.titleAndIcon)
+                                .help("前回から変わった場所だけを調べ直します")
+                                .disabled(model.root == nil || model.isLoading)
                         }
                     }
                 }
@@ -57,7 +62,7 @@ struct RootView: View {
                 Task { await model.removeChanged() }
             }
         } message: {
-            Text("走査した後にファイルが増えたか、書き換わりました。\n"
+            Text("スキャンした後にファイルが増えたか、書き換わりました。\n"
                  + (model.changed?.items.prefix(5).map { Paths.display($0.path) }.joined(separator: "\n") ?? ""))
         }
     }
@@ -80,9 +85,8 @@ struct RootView: View {
     }
 
     private var subtitle: String {
-        guard !model.isScanning, let tree = model.tree else { return "" }
-        let unreadable = tree.unreadableCount > 0 ? "・未計測のフォルダ \(tree.unreadableCount.formatted())" : ""
-        return model.status + unreadable
+        guard model.tree != nil, let time = model.lastScan else { return "" }
+        return "最終スキャン " + time.formatted(.relative(presentation: .named))
     }
 
     private var targetName: String {
@@ -92,50 +96,48 @@ struct RootView: View {
         return (root as NSString).lastPathComponent
     }
 
+    /// 全体を走査している間は、概要の代わりに組み上がる図を見せる。他の画面は前回の結果のまま使える
+    private var isBuilding: Bool {
+        model.isScanning && model.section != .apps
+            && (model.tree == nil || model.section == .overview && model.progress?.isWhole == true)
+    }
+
     @ViewBuilder private var content: some View {
-        if model.section == .apps {
+        if isBuilding {
+            ScanningView().transition(.opacity.combined(with: .scale(scale: 0.96)))
+        } else if model.section == .apps {
             AppsView()
         } else if model.tree == nil {
-            if model.isScanning { ScanningView() } else { WelcomeView() }
+            if model.isLoading {
+                ProgressView()
+            } else {
+                WelcomeView()
+            }
         } else {
             switch model.section {
             case .overview: OverviewView()
             case .disk: DiskView()
+            case .files: LargeFilesView()
             case .growth: GrowthView()
             case .developer: DeveloperView()
             case .apps: EmptyView()
             }
         }
     }
-
-    private var scanBar: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            if let progress = model.progress {
-                Text("\(progress.files.formatted())ファイル / \(ByteFormat.string(progress.size))").monospacedDigit()
-            }
-            Text(model.status)
-            Spacer()
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.bar)
-    }
 }
 
-/// システム設定のような、色の付いた角丸のアイコンと大きめの文字
+/// システム設定と同じ大きさの文字と、色の付いた角丸のアイコン
 struct SidebarLabel: View {
+    @Environment(AppModel.self) private var model
     let section: Section
 
     private var color: Color {
         switch section {
-        case .overview: .purple
-        case .disk: .gray
-        case .growth: .green
-        case .apps: .blue
-        case .developer: .orange
+        case .overview, .apps: model.theme.mark(0)
+        case .disk: model.theme.mark(3)
+        case .files: model.theme.mark(2)
+        case .growth: model.theme.mark(1)
+        case .developer: .gray
         }
     }
 
@@ -145,22 +147,22 @@ struct SidebarLabel: View {
     @ViewBuilder private var icon: some View {
         if section == .apps {
             // システムのアイコンは周りに余白があるので、少し大きく描いて他と揃える
-            Image(nsImage: Self.appStore).resizable().frame(width: 32, height: 32).frame(width: 26, height: 26)
+            Image(nsImage: Self.appStore).resizable().frame(width: 25, height: 25).frame(width: 20, height: 20)
         } else {
             Image(systemName: section.symbol)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .frame(width: 20, height: 20)
+                .background(color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
     }
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 7) {
             icon.accessibilityHidden(true)
-            Text(section.rawValue).font(.system(size: 15))
+            Text(section.rawValue).font(.system(size: 13))
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 1)
     }
 }
 
@@ -178,13 +180,101 @@ struct WelcomeView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "chart.pie").font(.system(size: 56)).foregroundStyle(.tint)
-            Text("走査する対象を選んでください").font(.title2)
-            HStack { TargetButtons() }.controlSize(.large)
+        VStack(spacing: 20) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
+                .accessibilityHidden(true)
+            VStack(spacing: 8) {
+                Text("ディスクの空きを取り戻しましょう").font(.largeTitle.bold())
+                Text("何が場所を取っているかを調べ、消してよいものを理由つきで示します。\nスキャンは読み取るだけで、何も消しません。")
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                model.select(root: Paths.dataVolume)
+            } label: {
+                Text("ディスク全体をスキャン").frame(minWidth: 220).padding(.vertical, 4)
+            }
+            .buttonStyle(PillStyle(prominent: true))
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            HStack {
+                Button("ホームだけ") { model.select(root: NSHomeDirectory()) }
+                Button("フォルダを選ぶ…") { model.chooseFolder() }
+            }
+            Text("ファイルの量によって、数十秒から1分ほどかかります").font(.caption).foregroundStyle(.secondary)
             if !model.hasFullDiskAccess { AccessNotice().frame(maxWidth: 520) }
         }
         .padding(40)
+    }
+}
+
+/// 削除の結果。ゴミ箱に入れただけでは空きが増えないので、続きの操作をここに出す
+struct RemovalBanner: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirmEmpty = false
+
+    var body: some View {
+        if let freed = model.emptied {
+            ActionBar {
+                DoneMark()
+                VStack(alignment: .leading) {
+                    Text("\(ByteFormat.string(freed)) の空きを取り戻しました").font(.headline)
+                    Text("ゴミ箱は空です").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("閉じる", systemImage: "xmark") { model.dismissRemoval() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+        } else if let removal = model.lastRemoval {
+            ActionBar {
+                DoneMark()
+                VStack(alignment: .leading) {
+                    Text("\(removal.count)項目(\(ByteFormat.string(removal.size)))を"
+                         + (removal.freed == nil ? "ゴミ箱に入れました" : "削除しました")).font(.headline)
+                    Text(removal.freed.map { "空き容量が \(ByteFormat.string($0)) 増えました" }
+                         ?? "ゴミ箱を空にすると、空き容量が増えます")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if removal.freed == nil {
+                    if !removal.trashed.isEmpty {
+                        Button("元に戻す") { Task { await model.undoRemoval() } }
+                    }
+                    Button("ゴミ箱を空にする…") { confirmEmpty = true }
+                        .disabled(model.trashSize == nil || model.isEmptyingTrash)
+                }
+                Button("閉じる", systemImage: "xmark") { model.dismissRemoval() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+            .disabled(model.isBusy)
+            .modifier(EmptyTrashDialog(isPresented: $confirmEmpty))
+        }
+    }
+}
+
+/// 終わったことを知らせる、弾むチェック
+struct DoneMark: View {
+    @State private var done = false
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(.green)
+            .symbolEffect(.bounce, value: done)
+            .onAppear { done = true }
+    }
+}
+
+struct EmptyTrashDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("ゴミ箱を空にしますか?", isPresented: $isPresented) {
+            Button("ゴミ箱を空にする", role: .destructive) { Task { await model.emptyTrash() } }
+        } message: {
+            Text("以前に捨てたものも含めて、ゴミ箱の中身"
+                 + (model.trashSize.map { "(\(ByteFormat.string($0)))" } ?? "")
+                 + "をすべて完全に削除します。この操作は取り消せません。")
+        }
     }
 }
 
@@ -207,25 +297,6 @@ struct AccessNotice: View {
     }
 }
 
-/// 走査中は、最上位のフォルダの大きさを順次描く
-struct ScanningView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let buckets = (model.progress?.buckets ?? []).filter { $0.size > 0 }.sorted { $0.size > $1.size }
-        Canvas { context, size in
-            let rects = Treemap.layout(buckets.map { Double($0.size) }, in: CGRect(origin: .zero, size: size))
-            for (index, rect) in rects.enumerated() where rect.width > 1 && rect.height > 1 {
-                context.fill(cellPath(rect, depth: 0), with: .color(Palette.branch(
-                    model.colorIndex((model.root ?? "") + "/" + buckets[index].name), depth: 0)))
-                drawLabel(context, buckets[index].name, ByteFormat.string(buckets[index].size), in: rect)
-            }
-        }
-        .padding(12)
-        .overlay { if buckets.isEmpty { ProgressView("読み込んでいます") } }
-    }
-}
-
 struct CartBar: View {
     @Environment(AppModel.self) private var model
     @State private var showList = false
@@ -243,11 +314,11 @@ struct CartBar: View {
                 .popover(isPresented: $showList) { list }
             Spacer()
             Button("空にする") { model.emptyCart() }
-            Button("完全に削除…", role: .destructive) { confirmPermanent = true }
+            PermanentMenu { confirmPermanent = true }
             Button("ゴミ箱に入れる") {
                 Task { await model.remove(model.cart, permanently: false) }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(PillStyle(prominent: true))
         }
         .disabled(model.isScanning)
         .confirmationDialog("\(model.cart.count)項目を完全に削除しますか?", isPresented: $confirmPermanent) {
@@ -260,21 +331,43 @@ struct CartBar: View {
     }
 
     private var list: some View {
-        List(model.cart) { item in
-            HStack {
-                VStack(alignment: .leading) {
-                    Text((item.path as NSString).lastPathComponent)
-                    Text(Paths.display(item.path)).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
+        ScrollView {
+            VStack(spacing: 6) {
+                ForEach(model.cart) { item in
+                    RowSurface {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((item.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            SafetyBadge(level: model.verdict(item.path).level)
+                            Text(ByteFormat.string(item.size)).bold().monospacedDigit()
+                            Button("外す", systemImage: "minus.circle.fill") { model.removeFromCart(item.path) }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        }
+                    }
                 }
-                Spacer()
-                SafetyBadge(level: model.verdict(item.path).level)
-                Text(ByteFormat.string(item.size)).monospacedDigit()
-                Button("外す", systemImage: "minus.circle") { model.removeFromCart(item.path) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
             }
+            .padding(12)
         }
-        .frame(width: 520, height: 320)
+        .frame(width: 540, height: 340)
+    }
+}
+
+/// 取り消せない操作は、隣のボタンと押し間違えないようにメニューの中に置く
+struct PermanentMenu: View {
+    let action: () -> Void
+
+    var body: some View {
+        Menu("その他の操作", systemImage: "ellipsis.circle") {
+            Button("完全に削除…", role: .destructive, action: action)
+        }
+        .labelStyle(.iconOnly)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
     }
 }
 

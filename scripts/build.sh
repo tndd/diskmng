@@ -29,6 +29,22 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
+# 設定でオンにした時だけ使う、使用量の記録。1時間ごとに起動し、書いたらすぐ終わる
+mkdir -p "$APP/Contents/Library/LaunchAgents"
+cat > "$APP/Contents/Library/LaunchAgents/io.github.tndd.diskmng.recorder.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.tndd.diskmng.recorder</string>
+  <key>BundleProgram</key><string>Contents/MacOS/diskmng</string>
+  <key>ProgramArguments</key><array><string>diskmng</string><string>--record-usage</string></array>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>ProcessType</key><string>Background</string>
+  <key>AssociatedBundleIdentifiers</key><string>io.github.tndd.diskmng</string>
+</dict>
+</plist>
+PLIST
 # 固定の証明書で署名すると、ビルドし直しても macOS の許可が引き継がれる。なければアドホック署名
 IDENTITY="${DISKMNG_SIGN_IDENTITY:-MenuDrawer Local Signing}"
 if ! security find-identity -v -p codesigning | grep -qF "\"$IDENTITY\""; then

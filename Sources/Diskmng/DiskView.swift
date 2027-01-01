@@ -4,7 +4,7 @@ import SwiftUI
 
 struct DiskView: View {
     @Environment(AppModel.self) private var model
-    @State private var inspector = true
+    @AppStorage("inspector") private var inspector = true
     @State private var preview: URL?
 
     var body: some View {
@@ -35,7 +35,7 @@ struct DiskView: View {
                 .labelsHidden()
             }
             ToolbarItem {
-                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }
+                Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }.buttonStyle(.automatic)
             }
         }
     }
@@ -90,11 +90,11 @@ struct ItemMenu: View {
 
 extension AppModel {
     /// 場所で色分けする時は、フォルダだけに色を付け、ファイルはグレーにする
-    func color(for item: Item, depth: Int) -> Color {
+    func fill(for item: Item, depth: Int) -> Fill {
         if item.kind == .rest { return Palette.rest(depth: depth) }
         switch colorMode {
         case .branch:
-            return item.kind == .folder ? Palette.branch(colorIndex(item.path), depth: depth)
+            return item.kind == .folder ? Palette.branch(colorIndex(item.path), theme: theme, depth: depth)
                 : Palette.rest(depth: depth)
         case .safety: return Palette.safetyFill(verdict(item.path).level, depth: depth)
         case .growth: return Palette.growthFill(report.perDay(item.path), depth: depth)
@@ -183,7 +183,9 @@ struct TreemapView: View {
             let rects = Treemap.layout(shown.map { Double($0.size) }, in: area)
             for (item, rect) in zip(shown, rects) where rect.width > 3 && rect.height > 3 {
                 let asked = model.unfolded.contains(item.id)
-                let automatic = depth == 0 && rect.width > 70 && rect.height > 60
+                // 1つのフォルダが大半を占めていても中が見えるように、広い枠は続けて展開する
+                let automatic = depth == 0 ? rect.width > 70 && rect.height > 60
+                    : depth < 4 && rect.width > 150 && rect.height > 110
                 let open = item.node != nil && fits(rect) && (asked || automatic)
                 result.append(Cell(item: item, rect: rect, depth: depth, open: open))
                 guard open, let node = item.node else { continue }
@@ -191,7 +193,7 @@ struct TreemapView: View {
                 let header: CGFloat = rect.height > 80 ? 36 : 20
                 let inner = CGRect(x: rect.minX + 4, y: rect.minY + header,
                                    width: rect.width - 8, height: rect.height - header - 4)
-                let children = asked ? model.contents(of: node) : Items.children(of: node, listFiles: false)
+                let children = asked ? model.contents(of: node) : model.outline(of: node)
                 place(children, in: inner, depth: depth + 1)
             }
         }
@@ -218,9 +220,12 @@ struct TreemapView: View {
             let cells = cells(in: geometry.size)
             Canvas { context, _ in
                 for cell in cells {
+                    let fill = model.fill(for: cell.item, depth: 0)
+                    // 中身を見せている枠は薄く、中身は濃く塗る
                     context.fill(cellPath(cell.rect, depth: cell.depth),
-                                 with: .color(model.color(for: cell.item, depth: cell.depth)))
-                    drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size), in: cell.rect)
+                                 with: .color(cell.open ? fill.color.opacity(0.16) : fill.color))
+                    drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size),
+                              ink: cell.open ? .primary : fill.ink, in: cell.rect)
                 }
                 // 選択の枠は、中身の上に描く
                 for cell in cells {
@@ -293,7 +298,7 @@ struct SunburstView: View {
             path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
             path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
             path.closeSubpath()
-            context.fill(path, with: .color(model.color(for: arc.item, depth: arc.depth)))
+            context.fill(path, with: .color(model.fill(for: arc.item, depth: arc.depth).color))
             let selected = model.selection.contains(arc.item.id)
             context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
@@ -309,11 +314,11 @@ struct SunburstView: View {
             guard room >= 4 else { continue }
             var name: String = arc.item.name
             if name.count > room { name = String(name.prefix(room - 1)) + "…" }
-            context.draw(Text(name).font(.caption2).foregroundStyle(Palette.ink),
+            context.draw(Text(name).font(.caption2).foregroundStyle(model.fill(for: arc.item, depth: arc.depth).ink),
                          at: CGPoint(x: center.x + sin(angle) * middle, y: center.y - cos(angle) * middle))
         }
         let focus = arcs.first { $0.item.id == hovered }?.item
-        context.draw(Text(focus?.name ?? model.current?.name.split(separator: "/").last.map(String.init) ?? "/")
+        context.draw(Text(focus?.name ?? model.current.map { ($0.parent == nil ? Paths.display($0.name) : $0.name) as NSString }?.lastPathComponent ?? "/")
             .font(.headline), at: CGPoint(x: center.x, y: center.y - 10))
         context.draw(Text(ByteFormat.string(focus?.size ?? model.current?.size ?? 0))
             .font(.title3).monospacedDigit(), at: CGPoint(x: center.x, y: center.y + 12))
@@ -361,35 +366,52 @@ struct InspectorView: View {
     @Binding var preview: URL?
 
     var body: some View {
-        if let path = model.selection.first, let item = model.item(at: path) {
+        // 何も選んでいない時は、表示中のフォルダの情報を出す
+        if let path = model.selection.first ?? model.current?.path, let item = model.item(at: path) {
             let verdict = model.verdict(item.path)
-            Form {
-                SwiftUI.Section {
-                    Text(item.name).font(.headline).textSelection(.enabled)
-                    Text(Paths.display(item.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        IconTile(symbol: item.kind == .folder ? "folder.fill" : FileKind(name: item.name).symbol,
+                                 color: model.fill(for: item, depth: 0).color, size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Paths.display(item.name)).font(.headline).textSelection(.enabled)
+                            Text(ByteFormat.string(item.size)).font(.title3.bold()).monospacedDigit()
+                        }
+                    }
+                    Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Card {
+                        SafetyBadge(level: verdict.level)
+                        Text(verdict.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Card {
+                        LabeledContent("増加速度", value: rateText(model.report.perDay(item.path)))
+                        LabeledContent("更新日", value: dateText(item.modified))
+                        if let owner = AppCatalog.ownerID(of: item.path) {
+                            Divider()
+                            Text("持ち主(推定)").font(.caption).foregroundStyle(.secondary)
+                            Text(owner).font(.callout).textSelection(.enabled)
+                        }
+                    }
+                    VStack(spacing: 8) {
+                        Button {
+                            model.add(paths: model.selection.isEmpty ? [item.path] : model.selection.sorted())
+                        } label: { Text("回収かごに入れる").frame(maxWidth: .infinity) }
+                            .buttonStyle(PillStyle(prominent: true))
+                            .disabled(item.kind == .rest || verdict.level == .protected)
+                        Button { model.showInFinder([item.path]) } label: {
+                            Text("Finder で表示").frame(maxWidth: .infinity)
+                        }
+                        Button { preview = URL(fileURLWithPath: item.path) } label: {
+                            Text("プレビュー").frame(maxWidth: .infinity)
+                        }
+                    }
+                    .controlSize(.large)
                 }
-                SwiftUI.Section("大きさ") {
-                    LabeledContent("サイズ", value: ByteFormat.string(item.size))
-                    LabeledContent("増加速度", value: rateText(model.report.perDay(item.path)))
-                    LabeledContent("更新日", value: dateText(item.modified))
-                }
-                SwiftUI.Section("安全度") {
-                    SafetyBadge(level: verdict.level)
-                    Text(verdict.reason).font(.callout)
-                }
-                if let owner = AppCatalog.ownerID(of: item.path) {
-                    SwiftUI.Section("持ち主(推定)") { Text(owner).textSelection(.enabled) }
-                }
-                SwiftUI.Section {
-                    Button("回収かごに入れる") { model.add(paths: model.selection.sorted()) }
-                        .disabled(item.kind == .rest || verdict.level == .protected)
-                    Button("Finder で表示") { model.showInFinder([item.path]) }
-                    Button("Quick Look") { preview = URL(fileURLWithPath: item.path) }
-                }
+                .padding(16)
             }
-            .formStyle(.grouped)
         } else {
-            ContentUnavailableView("項目を選んでください", systemImage: "cursorarrow.click")
+            EmptyNote(symbol: "cursorarrow.click", title: "項目を選んでください")
         }
     }
 }
