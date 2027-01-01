@@ -55,9 +55,13 @@ extension Safety {
 struct SafetyBadge: View {
     let level: Safety
     var body: some View {
+        let color = level == .unknown ? Color.secondary : Palette.safety(level)
         Label(level.rawValue, systemImage: level.symbol)
-            .font(.caption)
-            .foregroundStyle(Palette.safety(level))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(color.opacity(0.12), in: Capsule())
+            .fixedSize()
     }
 }
 
@@ -89,4 +93,9 @@ func rateText(_ perDay: Double?) -> String {
 
 func dateText(_ time: Int64) -> String {
     time > 0 ? Date(timeIntervalSince1970: TimeInterval(time)).formatted(date: .numeric, time: .omitted) : "—"
+}
+
+/// 「3か月前」のような、ざっくりした古さ
+func ageText(_ time: Int64) -> String {
+    time > 0 ? Date(timeIntervalSince1970: TimeInterval(time)).formatted(.relative(presentation: .numeric)) : "—"
 }

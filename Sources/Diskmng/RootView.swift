@@ -19,11 +19,12 @@ struct RootView: View {
         } detail: {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(.smooth(duration: 0.5), value: isBuilding)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 0) {
-                        if model.lastRemoval != nil { RemovalBanner() }
+                        if model.lastRemoval != nil || model.emptied != nil { RemovalBanner() }
                         if !model.cart.isEmpty && model.section != .overview { CartBar() }
-                        if model.isScanning { scanBar }
+                        if model.isScanning && !isBuilding { ScanPill() }
                     }
                 }
                 .toolbar {
@@ -94,13 +95,19 @@ struct RootView: View {
         return (root as NSString).lastPathComponent
     }
 
+    /// 全体を走査している間は、概要の代わりに組み上がる図を見せる。他の画面は前回の結果のまま使える
+    private var isBuilding: Bool {
+        model.isScanning && model.section != .apps
+            && (model.tree == nil || model.section == .overview && model.progress?.isWhole == true)
+    }
+
     @ViewBuilder private var content: some View {
-        if model.section == .apps {
+        if isBuilding {
+            ScanningView().transition(.opacity.combined(with: .scale(scale: 0.96)))
+        } else if model.section == .apps {
             AppsView()
         } else if model.tree == nil {
-            if model.isScanning {
-                ScanningView()
-            } else if model.isLoading {
+            if model.isLoading {
                 ProgressView()
             } else {
                 WelcomeView()
@@ -115,22 +122,6 @@ struct RootView: View {
             case .apps: EmptyView()
             }
         }
-    }
-
-    private var scanBar: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            if let progress = model.progress {
-                Text("\(progress.files.formatted())ファイル / \(ByteFormat.string(progress.size))").monospacedDigit()
-            }
-            Text(model.status)
-            Spacer()
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.bar)
     }
 }
 
@@ -222,9 +213,20 @@ struct RemovalBanner: View {
     @State private var confirmEmpty = false
 
     var body: some View {
-        if let removal = model.lastRemoval {
+        if let freed = model.emptied {
             ActionBar {
-                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+                DoneMark()
+                VStack(alignment: .leading) {
+                    Text("\(ByteFormat.string(freed)) の空きを取り戻しました").font(.headline)
+                    Text("ゴミ箱は空です").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("閉じる", systemImage: "xmark") { model.dismissRemoval() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
+        } else if let removal = model.lastRemoval {
+            ActionBar {
+                DoneMark()
                 VStack(alignment: .leading) {
                     Text("\(removal.count)項目(\(ByteFormat.string(removal.size)))を"
                          + (removal.freed == nil ? "ゴミ箱に入れました" : "削除しました")).font(.headline)
@@ -246,6 +248,17 @@ struct RemovalBanner: View {
             .disabled(model.isBusy)
             .modifier(EmptyTrashDialog(isPresented: $confirmEmpty))
         }
+    }
+}
+
+/// 終わったことを知らせる、弾むチェック
+struct DoneMark: View {
+    @State private var done = false
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(.green)
+            .symbolEffect(.bounce, value: done)
+            .onAppear { done = true }
     }
 }
 
@@ -283,26 +296,6 @@ struct AccessNotice: View {
     }
 }
 
-/// 走査中は、最上位のフォルダの大きさを順次描く
-struct ScanningView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let buckets = (model.progress?.buckets ?? []).filter { $0.size > 0 }.sorted { $0.size > $1.size }
-        Canvas { context, size in
-            let rects = Treemap.layout(buckets.map { Double($0.size) }, in: CGRect(origin: .zero, size: size))
-            for (index, rect) in rects.enumerated() where rect.width > 1 && rect.height > 1 {
-                let fill = Palette.branch(model.colorIndex((model.root ?? "") + "/" + buckets[index].name),
-                                          theme: model.theme, depth: 0)
-                context.fill(cellPath(rect, depth: 0), with: .color(fill.color))
-                drawLabel(context, buckets[index].name, ByteFormat.string(buckets[index].size), ink: fill.ink, in: rect)
-            }
-        }
-        .padding(12)
-        .overlay { if buckets.isEmpty { ProgressView("読み込んでいます") } }
-    }
-}
-
 struct CartBar: View {
     @Environment(AppModel.self) private var model
     @State private var showList = false
@@ -337,21 +330,28 @@ struct CartBar: View {
     }
 
     private var list: some View {
-        List(model.cart) { item in
-            HStack {
-                VStack(alignment: .leading) {
-                    Text((item.path as NSString).lastPathComponent)
-                    Text(Paths.display(item.path)).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
+        ScrollView {
+            VStack(spacing: 6) {
+                ForEach(model.cart) { item in
+                    RowSurface {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((item.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            SafetyBadge(level: model.verdict(item.path).level)
+                            Text(ByteFormat.string(item.size)).bold().monospacedDigit()
+                            Button("外す", systemImage: "minus.circle.fill") { model.removeFromCart(item.path) }
+                                .labelStyle(.iconOnly).buttonStyle(.borderless)
+                        }
+                    }
                 }
-                Spacer()
-                SafetyBadge(level: model.verdict(item.path).level)
-                Text(ByteFormat.string(item.size)).monospacedDigit()
-                Button("外す", systemImage: "minus.circle") { model.removeFromCart(item.path) }
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
             }
+            .padding(12)
         }
-        .frame(width: 520, height: 320)
+        .frame(width: 540, height: 340)
     }
 }
 

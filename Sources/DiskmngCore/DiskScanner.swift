@@ -2,15 +2,26 @@ import Darwin
 import Foundation
 import IOKit.ps
 
-/// 走査の途中経過。最上位のフォルダごとの合計を持つ
+/// 走査の途中経過。全体を走査する時は、浅い階層のフォルダごとの内訳も持つ
 public struct ScanProgress: Sendable {
     public struct Bucket: Sendable, Hashable {
         public var name: String
+        /// 親の番号。必ず自分より小さい。一番上の階層では nil
+        public var parent: Int?
+        public var depth: Int
+        /// 子の内訳に入らない分だけの大きさ
         public var size: Int64
     }
     public var files: Int
     public var size: Int64
     public var buckets: [Bucket]
+    /// 一部の読み直しではなく、対象の全体を走査している
+    public var isWhole: Bool
+    /// 今読んでいるフォルダ
+    public var folder: String?
+
+    /// 内訳を分ける深さ。「Users > 名前 > その中」が見えるようにする
+    static let depth = 3
 }
 
 public struct ScanOptions: Sendable {
@@ -46,6 +57,8 @@ public final class DiskScanner: @unchecked Sendable {
     private var totalFiles = 0
     private var totalSize: Int64 = 0
     private var buckets: [ScanProgress.Bucket] = []
+    private var isWhole = false
+    private var reading: DirNode?
 
     public init?(root: String, options: ScanOptions = ScanOptions()) {
         var st = stat()
@@ -70,19 +83,31 @@ public final class DiskScanner: @unchecked Sendable {
     public var progress: ScanProgress {
         lock.lock()
         defer { lock.unlock() }
-        return ScanProgress(files: totalFiles, size: totalSize, buckets: buckets)
+        return ScanProgress(files: totalFiles, size: totalSize, buckets: buckets, isWhole: isWhole,
+                            folder: reading?.path)
+    }
+
+    /// 子を内訳に足して、走査の待ち行列に入れる形にする。深い階層は親の内訳に含める
+    private func divide(_ children: [DirNode], parent: Int?) -> [(DirNode, Int)] {
+        lock.lock()
+        defer { lock.unlock() }
+        let depth = parent.map { buckets[$0].depth + 1 } ?? 0
+        if let parent, !isWhole || depth >= ScanProgress.depth { return children.map { ($0, parent) } }
+        return children.map {
+            buckets.append(.init(name: $0.name, parent: parent, depth: depth, size: 0))
+            return ($0, buckets.count - 1)
+        }
     }
 
     /// node 以下を丸ごと走査する。呼び出したスレッドは完了まで待つ
     public func scan(_ node: DirNode) {
-        let subdirectories = read(node)
         lock.lock()
-        let first = buckets.count
-        buckets += subdirectories.map { .init(name: $0.name, size: 0) }
+        isWhole = node.parent == nil
         lock.unlock()
+        let found = divide(read(node), parent: nil)
 
         condition.lock()
-        queue = subdirectories.enumerated().map { ($0.element, first + $0.offset) }
+        queue = found
         condition.unlock()
 
         let group = DispatchGroup()
@@ -111,10 +136,10 @@ public final class DiskScanner: @unchecked Sendable {
             busy += 1
             condition.unlock()
 
-            let subdirectories = read(node, bucket: bucket)
+            let found = divide(read(node, bucket: bucket), parent: bucket)
 
             condition.lock()
-            queue += subdirectories.map { ($0, bucket) }
+            queue += found
             busy -= 1
             condition.broadcast()
             condition.unlock()
@@ -173,6 +198,7 @@ public final class DiskScanner: @unchecked Sendable {
         }
 
         lock.lock()
+        reading = node
         totalFiles += node.ownFiles
         totalSize += node.ownSize + linkedSize
         if let bucket { buckets[bucket].size += node.ownSize + linkedSize }

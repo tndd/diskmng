@@ -50,6 +50,7 @@ struct OverviewView: View {
                             Text(easy > 0 ? "\(ByteFormat.string(easy)) をすぐに空けられます"
                                  : "すぐ消せる大きなものはありません")
                                 .font(.title.bold())
+                                .contentTransition(.numericText()).animation(.smooth, value: easy)
                             if caution > 0 {
                                 Text("中身を確認すれば、さらに \(ByteFormat.string(caution))")
                                     .foregroundStyle(.secondary)
@@ -118,8 +119,8 @@ struct OverviewView: View {
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                .padding(.leading, 4)
             }
+            .toggleStyle(RoundCheckStyle())
             Spacer()
             Text(ByteFormat.string(candidate.size)).bold().monospacedDigit().frame(width: 80, alignment: .trailing)
             Button("場所を見る", systemImage: "arrow.right.circle") {
@@ -195,13 +196,14 @@ struct Card<Content: View>: View {
 struct IconTile: View {
     let symbol: String
     let color: Color
+    var size: CGFloat = 28
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
+            .font(.system(size: size / 2, weight: .medium))
             .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .frame(width: size, height: size)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: size / 4, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -218,30 +220,34 @@ struct IconTile: View {
 
 struct CapacityRing: View {
     @Environment(AppModel.self) private var model
+    /// 現れる時に、12時の位置から描かれていく度合い
+    @State private var shown = 0.0
     let volume: VolumeInfo
     let easy: Int64
     let caution: Int64
 
     var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2), width: CGFloat = 20
-            let radius = min(size.width, size.height) / 2 - width / 2
-            var start = -90.0
-            for part in capacityParts(volume, easy, caution, model.theme) where part.size > 0 {
-                let sweep = Double(part.size) / Double(max(1, volume.total)) * 360
-                var path = Path()
+        let parts = capacityParts(volume, easy, caution, model.theme), all = Double(max(1, volume.total))
+        ZStack {
+            ForEach(parts.indices, id: \.self) { index in
+                let start = Double(parts[..<index].reduce(0) { $0 + $1.size }) / all
+                let end = start + Double(parts[index].size) / all
                 // 隣との間に少し隙間を空ける
-                path.addArc(center: center, radius: radius, startAngle: .degrees(start + 1),
-                            endAngle: .degrees(start + max(1.5, sweep - 1)), clockwise: false)
-                context.stroke(path, with: .color(part.color), lineWidth: width)
-                start += sweep
+                Circle().trim(from: (start + 0.003) * shown, to: max(start + 0.003, end - 0.003) * shown)
+                    .stroke(parts[index].color, lineWidth: 20)
+                    .opacity(parts[index].size > 0 ? 1 : 0)
             }
         }
+        .rotationEffect(.degrees(-90))
+        .padding(10)
+        .animation(.smooth(duration: 0.9), value: parts.map(\.size))
+        .onAppear { withAnimation(.smooth(duration: 1.1)) { shown = 1 } }
         .frame(width: 156, height: 156)
         .overlay {
             VStack(spacing: 0) {
                 Text("空き").font(.caption).foregroundStyle(.secondary)
                 Text(ByteFormat.string(volume.free)).font(.title3.bold()).monospacedDigit()
+                    .contentTransition(.numericText()).animation(.smooth, value: volume.free)
                 Text("/ \(ByteFormat.string(volume.total))").font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -301,88 +307,24 @@ struct PathRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
-                Text(title).lineLimit(1).truncationMode(.middle)
-                Text(Paths.display(path)).font(.caption).foregroundStyle(.secondary)
+                Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text(Paths.short(path)).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }
             Spacer()
             SafetyBadge(level: model.verdict(path).level)
-            Text(detail).monospacedDigit()
-            Button("表示") { model.reveal(path: path) }
+            Text(detail).bold().monospacedDigit()
+            Button("場所を見る", systemImage: "arrow.right.circle") { model.reveal(path: path) }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
         }
         .contextMenu { ItemMenu(paths: [path]) }
-    }
-}
-
-struct GrowthView: View {
-    @Environment(AppModel.self) private var model
-    @State private var writers: [Writer]?
-    @State private var sampling = false
-
-    /// 記録がない間の推定。直近7日に作られたファイルが集まる場所
-    private var estimates: [DirNode] {
-        guard let tree = model.tree else { return [] }
-        var result: [DirNode] = []
-        func visit(_ node: DirNode) {
-            guard node.recent >= 100_000_000 else { return }
-            let heavy = node.children.filter { $0.recent >= 100_000_000 }
-            if Double(heavy.reduce(0) { $0 + $1.recent }) >= Double(node.recent) * 0.8 {
-                heavy.forEach(visit)
-            } else {
-                result.append(node)
-            }
-        }
-        visit(tree)
-        return Array(result.sorted { $0.recent > $1.recent }.prefix(20))
-    }
-
-    var body: some View {
-        Form {
-            if let interval = model.report.interval {
-                SwiftUI.Section("前回の記録からの増加(\(String(format: "%.1f", interval / 86_400))日間の平均)") {
-                    if model.report.items.isEmpty {
-                        Text("100MB 以上増えた場所はありません。").foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(model.report.items.prefix(30))) { item in
-                        PathRow(path: item.path, title: (item.path as NSString).lastPathComponent,
-                                detail: "+\(ByteFormat.string(item.delta))(\(rateText(item.perDay)))")
-                    }
-                }
-            } else {
-                SwiftUI.Section("直近7日に増えた量(推定)") {
-                    Text("比較できる記録がないため、ファイルの作成日から推定しています。削除された分は分かりません。")
-                        .font(.callout).foregroundStyle(.secondary)
-                    ForEach(estimates, id: \.path) { node in
-                        PathRow(path: node.path, title: node.name, detail: "約 \(ByteFormat.string(node.recent))")
-                    }
-                }
-            }
-            SwiftUI.Section("今書き込んでいるプロセス(参考)") {
-                Button(sampling ? "調べています…" : "3秒間調べる") {
-                    sampling = true
-                    Task {
-                        writers = await Writers.sample()
-                        sampling = false
-                    }
-                }
-                .disabled(sampling)
-                if let writers {
-                    if writers.isEmpty { Text("目立った書き込みはありません。").foregroundStyle(.secondary) }
-                    ForEach(writers) { writer in
-                        LabeledContent("\(writer.name) (\(writer.pid))", value: ByteFormat.string(writer.bytes))
-                    }
-                    Text("書き込み量は増加量と一致しません。権限のないプロセスは含まれません。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .formStyle(.grouped)
     }
 }
 
 struct DeveloperView: View {
     @Environment(AppModel.self) private var model
     @State private var oldOnly = false
+    @State private var selection = Set<String>()
     /// 全フォルダを調べるので、画面とは別のスレッドで集める
     @State private var found: [DeveloperArtifact]?
 
@@ -393,44 +335,76 @@ struct DeveloperView: View {
 
     var body: some View {
         let list = artifacts
+        let chosen = list.filter { selection.contains($0.id) }
+        let largest = Double(list.first?.size ?? 1)
         VStack(spacing: 0) {
-            HStack {
-                Toggle("半年以上触っていないものだけ", isOn: $oldOnly)
+            HStack(spacing: 10) {
+                Text(ByteFormat.string(list.reduce(0) { $0 + $1.size })).font(.title.bold()).monospacedDigit()
+                Text("\(list.count)件の生成物とキャッシュ").foregroundStyle(.secondary)
                 Spacer()
-                Text("\(list.count)件 / \(ByteFormat.string(list.reduce(0) { $0 + $1.size }))")
-                Button("再生成されるものをすべてかごへ") {
-                    model.add(paths: list.filter { $0.verdict.level == .regenerable }.map(\.path))
+                FilterChip(title: "半年以上触っていない", on: oldOnly) { oldOnly.toggle() }
+                Button("再生成されるものを選ぶ") {
+                    selection = Set(list.filter { $0.verdict.level == .regenerable }.map(\.id))
                 }
                 .disabled(list.isEmpty)
             }
-            .padding(12)
+            .padding(.horizontal, 20).padding(.vertical, 16)
             if found == nil {
-                ProgressView("探しています").frame(maxHeight: .infinity)
+                ProgressView().frame(maxHeight: .infinity)
             } else if list.isEmpty {
-                ContentUnavailableView("該当するフォルダはありません", systemImage: "hammer")
-                    .frame(maxHeight: .infinity)
+                EmptyNote(symbol: "sparkles", title: "該当するフォルダはありません")
             } else {
-                List(list) { artifact in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(Paths.display(artifact.path)).lineLimit(1).truncationMode(.middle)
-                            Text("\(artifact.verdict.reason)・最終更新 \(dateText(artifact.touched))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        SafetyBadge(level: artifact.verdict.level)
-                        Text(ByteFormat.string(artifact.size)).monospacedDigit().frame(width: 90, alignment: .trailing)
-                        Button("かごへ", systemImage: "basket") { model.add(paths: [artifact.path]) }
-                            .labelStyle(.iconOnly)
-                    }
-                    .contextMenu { ItemMenu(paths: [artifact.path]) }
+                CardList(items: list, selection: $selection, paths: { [$0.path] }) { artifact in
+                    row(artifact, largest: largest)
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !chosen.isEmpty {
+                ActionBar {
+                    Text("\(chosen.count)件を選択中 / \(ByteFormat.string(chosen.reduce(0) { $0 + $1.size }))")
+                        .font(.headline)
+                    Spacer()
+                    Button("選択を解除") { selection = [] }
+                    Button("かごに入れる") {
+                        model.add(paths: chosen.map(\.path))
+                        selection = []
+                    }
+                    Button("ゴミ箱に入れる") {
+                        let items = model.cartItems(chosen.map(\.path))
+                        guard !items.isEmpty else { return }
+                        Task { await model.remove(items, permanently: false) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .disabled(model.isBusy)
             }
         }
         .task(id: model.tree.map(ObjectIdentifier.init)) {
             guard let tree = model.tree else { return }
             let rules = model.rules
             found = await Task.detached { Cleanup.artifacts(tree, rules: rules) }.value
+        }
+    }
+
+    private func row(_ artifact: DeveloperArtifact, largest: Double) -> some View {
+        let color = model.theme.mark(artifact.verdict.level == .regenerable ? 1 : 2)
+        let name = (artifact.path as NSString).lastPathComponent
+        let parent = ((artifact.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        return HStack(spacing: 12) {
+            IconTile(symbol: "shippingbox.fill", color: color, size: 34)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(parent) / \(name)").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text("\(Paths.short(artifact.path))・\(ageText(artifact.touched))に更新")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .help(artifact.verdict.reason)
+            Spacer(minLength: 12)
+            SafetyBadge(level: artifact.verdict.level)
+            VStack(alignment: .trailing, spacing: 5) {
+                Text(ByteFormat.string(artifact.size)).bold().monospacedDigit()
+                SizeBar(share: Double(artifact.size) / largest, color: color).frame(width: 110)
+            }
         }
     }
 }

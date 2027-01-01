@@ -118,3 +118,59 @@ import Testing
                                    exists: { !$0.hasSuffix("gone.zip") })
     #expect(found.map(\.name) == ["a.mov"])
 }
+
+@Test func splitFilesBecomeOneRow() {
+    func item(_ path: String, _ size: Int64) -> Item {
+        Item(id: path, path: path, name: (path as NSString).lastPathComponent, size: size, modified: 1, kind: .file)
+    }
+    let items = [item("/m/Foo/model-00001-of-00003.safetensors", 50), item("/m/Foo/model-00002-of-00003.safetensors", 40),
+                 item("/m/Bar/model-00001-of-00003.safetensors", 30), item("/v/a.mov", 60)]
+    let rows = LargeFile.group(items) { path in
+        // 3つ目は小さくて一覧に入らなかったもの。Bar の残りは存在しない
+        ["/m/Foo/model-00002-of-00003.safetensors": 40, "/m/Foo/model-00003-of-00003.safetensors": 1][path]
+    }
+    #expect(rows.map(\.title) == ["Foo", "a.mov", "Bar"])
+    #expect(rows.map(\.size) == [91, 60, 30])
+    #expect(rows[0].paths.count == 3)
+    #expect(rows.map(\.kind) == [.model, .video, .model])
+    #expect(FileKind(name: "data.img.raw") == .disk)
+}
+
+@Test func progressBreaksDownShallowFolders() throws {
+    let box = try Sandbox()
+    try box.file("a/b/c/d/deep", bytes: 100_000)
+    try box.file("a/top", bytes: 50_000)
+    let scanner = try #require(DiskScanner(root: box.path))
+    let tree = DirNode(name: box.path)
+    scanner.scan(tree)
+    let progress = scanner.progress
+    #expect(progress.isWhole)
+    #expect(progress.buckets.map(\.name) == ["a", "b", "c"])
+    #expect(progress.buckets.map(\.parent) == [nil, 0, 1])
+    #expect(progress.buckets.reduce(0) { $0 + $1.size } == tree.size)
+    // 一部の読み直しでは、全体の走査として扱わない
+    let part = try #require(DiskScanner(root: box.path))
+    part.scan(try #require(tree.child(named: "a")))
+    #expect(!part.progress.isWhole)
+}
+
+@Test func bubblesFitWithoutOverlap() {
+    let area = CGRect(x: 10, y: 20, width: 600, height: 260)
+    let circles = Bubbles.layout([30, 12, 9, 9, 5, 3, 1, 0.5, 0.2], in: area)
+    for (index, circle) in circles.enumerated() {
+        #expect(area.insetBy(dx: -0.01, dy: -0.01).contains(circle))
+        for other in circles[..<index] {
+            #expect(hypot(circle.midX - other.midX, circle.midY - other.midY) >= (circle.width + other.width) / 2)
+        }
+    }
+    #expect(abs(circles[0].width / circles[1].width - (30.0 / 12).squareRoot()) < 0.001)
+    #expect(Bubbles.layout([], in: area).isEmpty)
+}
+
+@Test func labelsNameTheProject() {
+    #expect(Paths.label("/Users/x/repo/app/.build/debug") == "app")
+    #expect(Paths.label("/Users/x/.android/avd/P.avd/snapshots/default_boot") == "P.avd")
+    #expect(Paths.label("/Users/x/cache/5") == "5", "利用者の名前までは遡らない")
+    #expect(Paths.label(Paths.dataVolume + "/private/var/folders") == "folders")
+    #expect(Paths.label("/") == "/")
+}

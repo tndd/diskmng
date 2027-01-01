@@ -369,35 +369,49 @@ struct InspectorView: View {
         // 何も選んでいない時は、表示中のフォルダの情報を出す
         if let path = model.selection.first ?? model.current?.path, let item = model.item(at: path) {
             let verdict = model.verdict(item.path)
-            Form {
-                SwiftUI.Section {
-                    Text(Paths.display(item.name)).font(.headline).textSelection(.enabled)
-                    Text(Paths.display(item.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-                SwiftUI.Section("大きさ") {
-                    LabeledContent("サイズ", value: ByteFormat.string(item.size))
-                    LabeledContent("増加速度", value: rateText(model.report.perDay(item.path)))
-                    LabeledContent("更新日", value: dateText(item.modified))
-                }
-                SwiftUI.Section("安全度") {
-                    SafetyBadge(level: verdict.level)
-                    Text(verdict.reason).font(.callout)
-                }
-                if let owner = AppCatalog.ownerID(of: item.path) {
-                    SwiftUI.Section("持ち主(推定)") { Text(owner).textSelection(.enabled) }
-                }
-                SwiftUI.Section {
-                    Button("回収かごに入れる") {
-                        model.add(paths: model.selection.isEmpty ? [item.path] : model.selection.sorted())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 10) {
+                        IconTile(symbol: item.kind == .folder ? "folder.fill" : FileKind(name: item.name).symbol,
+                                 color: model.fill(for: item, depth: 0).color, size: 36)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Paths.display(item.name)).font(.headline).textSelection(.enabled)
+                            Text(ByteFormat.string(item.size)).font(.title3.bold()).monospacedDigit()
+                        }
                     }
-                        .disabled(item.kind == .rest || verdict.level == .protected)
-                    Button("Finder で表示") { model.showInFinder([item.path]) }
-                    Button("Quick Look") { preview = URL(fileURLWithPath: item.path) }
+                    Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    Card {
+                        SafetyBadge(level: verdict.level)
+                        Text(verdict.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Card {
+                        LabeledContent("増加速度", value: rateText(model.report.perDay(item.path)))
+                        LabeledContent("更新日", value: dateText(item.modified))
+                        if let owner = AppCatalog.ownerID(of: item.path) {
+                            Divider()
+                            Text("持ち主(推定)").font(.caption).foregroundStyle(.secondary)
+                            Text(owner).font(.callout).textSelection(.enabled)
+                        }
+                    }
+                    VStack(spacing: 8) {
+                        Button {
+                            model.add(paths: model.selection.isEmpty ? [item.path] : model.selection.sorted())
+                        } label: { Text("回収かごに入れる").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(item.kind == .rest || verdict.level == .protected)
+                        Button { model.showInFinder([item.path]) } label: {
+                            Text("Finder で表示").frame(maxWidth: .infinity)
+                        }
+                        Button { preview = URL(fileURLWithPath: item.path) } label: {
+                            Text("プレビュー").frame(maxWidth: .infinity)
+                        }
+                    }
+                    .controlSize(.large)
                 }
+                .padding(16)
             }
-            .formStyle(.grouped)
         } else {
-            ContentUnavailableView("項目を選んでください", systemImage: "cursorarrow.click")
+            EmptyNote(symbol: "cursorarrow.click", title: "項目を選んでください")
         }
     }
 }

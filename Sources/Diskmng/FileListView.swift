@@ -13,15 +13,24 @@ struct FileListView: View {
         var name: String { item.name }
         var size: Int64 { item.size }
         var modified: Int64 { item.modified }
-        var safetyName: String { safety.rawValue }
     }
 
     /// 1つのフォルダで表に出す行の上限。超えた分は大きい順の残りをまとめる
     private static let limit = 1000
 
     @Environment(AppModel.self) private var model
-    @State private var order = [KeyPathComparator(\Row.size, order: .reverse)]
-    @SceneStorage("listColumns") private var columns: TableColumnCustomization<Row>
+    @State private var order = Order.size
+
+    enum Order: String, CaseIterable { case size = "大きい順", rate = "増加順", modified = "新しい順", name = "名前順" }
+
+    private func sort(_ rows: [Row]) -> [Row] {
+        switch order {
+        case .size: rows.sorted { $0.size > $1.size }
+        case .rate: rows.sorted { $0.rate > $1.rate }
+        case .modified: rows.sorted { $0.modified > $1.modified }
+        case .name: rows.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
 
     private var rows: [Row] {
         var result: [Row] = []
@@ -33,11 +42,11 @@ struct FileListView: View {
                 shown.append(Item(id: folder + "/\u{0}more", path: folder, name: "ほか \(rest.count.formatted())項目",
                                   size: rest.reduce(0) { $0 + $1.size }, modified: 0, kind: .rest))
             }
-            let level = shown.map { item in
+            let level = sort(shown.map { item in
                 Row(item: item, depth: depth, share: total > 0 ? Double(item.size) / Double(total) : 0,
                     rate: model.report.perDay(item.path) ?? 0,
                     safety: model.verdict(item.path).level)
-            }.sorted(using: order)
+            })
             for row in level {
                 result.append(row)
                 if let node = row.item.node, model.expanded.contains(row.id) {
@@ -49,49 +58,56 @@ struct FileListView: View {
         return result
     }
 
+    /// 開閉を切り替える。→ で開き、← で閉じる
+    private func fold(_ row: Row, _ open: Bool) -> Bool {
+        guard row.item.node != nil, model.expanded.contains(row.id) != open else { return false }
+        if open { model.expanded.insert(row.id) } else { model.expanded.remove(row.id) }
+        return true
+    }
+
     var body: some View {
         @Bindable var model = model
-        Table(rows, selection: $model.selection, sortOrder: $order, columnCustomization: $columns) {
-            TableColumn("名前", value: \.name) { row in
-                HStack(spacing: 4) {
-                    Button {
-                        if model.expanded.remove(row.id) == nil { model.expanded.insert(row.id) }
-                    } label: {
-                        Image(systemName: model.expanded.contains(row.id) ? "chevron.down" : "chevron.right")
-                            .frame(width: 12)
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(row.item.node == nil ? 0 : 1)
-                    .disabled(row.item.node == nil)
-                    Image(systemName: row.item.kind == .folder ? "folder.fill" : "doc")
-                        .foregroundStyle(row.item.kind == .folder ? Color.accentColor : .secondary)
-                    Text(row.name).lineLimit(1).truncationMode(.middle)
-                }
-                .padding(.leading, CGFloat(row.depth) * 16)
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
             }
-            .width(min: 200, ideal: 320)
-            .customizationID("name")
-            .disabledCustomizationBehavior(.visibility)
+            .padding(.horizontal, 16).padding(.bottom, 10)
+            CardList(items: rows, selection: $model.selection, style: .select, spacing: 1,
+                     open: { model.activate($0.id) }, fold: fold,
+                     paths: { $0.item.kind == .rest ? [] : [$0.item.path] }, row: line)
+        }
+    }
 
-            TableColumn("サイズ", value: \.size) { Text(ByteFormat.string($0.size)).monospacedDigit() }
-                .width(80).customizationID("size")
-            TableColumn("割合", value: \.share) { row in
-                ProgressView(value: min(1, row.share)).help(row.share.formatted(.percent.precision(.fractionLength(1))))
+    private func line(_ row: Row) -> some View {
+        let folder = row.item.kind == .folder
+        let color = model.fill(for: row.item, depth: 0).color
+        return HStack(spacing: 10) {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { _ = fold(row, !model.expanded.contains(row.id)) }
+            } label: {
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(model.expanded.contains(row.id) ? 90 : 0))
+                    .frame(width: 16, height: 22).contentShape(Rectangle())
             }
-            .width(80).customizationID("share")
-            TableColumn("増加速度", value: \.rate) { row in
-                Text(rateText(model.report.perDay(row.item.path))).monospacedDigit()
+            .buttonStyle(.plain)
+            .opacity(row.item.node == nil ? 0 : 1)
+            .disabled(row.item.node == nil)
+            .accessibilityLabel(model.expanded.contains(row.id) ? "閉じる" : "開く")
+            IconTile(symbol: folder ? "folder.fill" : FileKind(name: row.name).symbol, color: color, size: 24)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.name).lineLimit(1).truncationMode(.middle)
+                Text(ageText(row.modified)).font(.caption2).foregroundStyle(.secondary)
             }
-            .width(100).customizationID("rate")
-            TableColumn("安全度", value: \.safetyName) { SafetyBadge(level: $0.safety) }
-                .width(100).customizationID("safety")
-            TableColumn("更新日", value: \.modified) { Text(dateText($0.modified)) }
-                .width(90).customizationID("modified")
+            Spacer(minLength: 8)
+            if row.rate > 1_000_000 {
+                Text(rateText(row.rate)).font(.caption).foregroundStyle(.orange).monospacedDigit().fixedSize()
+            }
+            if row.safety != .unknown { SafetyBadge(level: row.safety) }
+            SizeBar(share: row.share, color: color).frame(width: 70)
+                .help(row.share.formatted(.percent.precision(.fractionLength(1))))
+            Text(ByteFormat.string(row.size)).fontWeight(.medium).monospacedDigit().frame(width: 76, alignment: .trailing)
         }
-        .contextMenu(forSelectionType: String.self) { ids in
-            ItemMenu(paths: ids.sorted())
-        } primaryAction: { ids in
-            if ids.count == 1, let id = ids.first { model.activate(id) }
-        }
+        .padding(.leading, CGFloat(row.depth) * 18)
     }
 }

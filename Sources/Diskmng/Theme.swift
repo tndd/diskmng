@@ -3,12 +3,13 @@ import SwiftUI
 
 /// アプリ全体の配色。図の色、強調色、サイドバーのアイコンに使う
 enum Theme: String, CaseIterable, Identifiable {
-    case standard, spaceGray, ocean, sunset
+    case standard, vivid, spaceGray, ocean, sunset
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .standard: "スタンダード"
+        case .vivid: "ビビッド"
         case .spaceGray: "スペースグレイ"
         case .ocean: "オーシャン"
         case .sunset: "サンセット"
@@ -19,8 +20,10 @@ enum Theme: String, CaseIterable, Identifiable {
     /// 割り当ては番号で保存しているので、数はどのテーマでも同じにする
     var branches: [Int] {
         switch self {
-        // 先頭の4色はアプリアイコン(make-icon.swift)と同じ。残りはその濃淡
+        // 4色とその濃淡
         case .standard: [0x4285F4, 0x3FA757, 0xF9BB2D, 0xE5483B, 0x7BAAF7, 0x7CC58D, 0xF08A80]
+        // 6色と灰色。アプリアイコン(make-icon.swift)と同じ色
+        case .vivid: [0x3A86FF, 0x5FD068, 0xF9BB2D, 0xF0506A, 0x6460E6, 0x7CC4E0, 0x8E96A3]
         case .spaceGray: [0x4E5058, 0x0A7AE6, 0x1FA33C, 0xD97F00, 0xA64FD0, 0xDE473F, 0xB89B00]
         case .ocean: [0x1565C0, 0x00838F, 0x26A69A, 0x5C6BC0, 0x4FC3F7, 0x80CBC4, 0x9FA8DA]
         case .sunset: [0xD8436B, 0xF0803C, 0xF6B73C, 0x8E4EC6, 0xF29CB0, 0xF7B98B, 0xC3A1E0]
@@ -103,7 +106,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480)
+        .frame(width: 540)
         .fixedSize(horizontal: false, vertical: true)
         .tint(model.theme.accent)
     }
@@ -112,9 +115,9 @@ struct SettingsView: View {
         let selected = model.theme == theme
         return VStack(spacing: 6) {
             HStack(spacing: 3) {
-                ForEach(0..<4) { theme.mark($0) }
+                ForEach(0..<(theme == .vivid ? 6 : 4), id: \.self) { theme.mark($0) }
             }
-            .frame(width: 88, height: 48)
+            .frame(width: 80, height: 48)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .padding(3)
             .overlay {

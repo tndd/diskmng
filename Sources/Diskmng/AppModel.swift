@@ -119,6 +119,8 @@ final class AppModel {
     /// ゴミ箱の中身の大きさ。読めない場合は nil
     private(set) var trashSize: Int64?
     private(set) var isEmptyingTrash = false
+    /// ゴミ箱を空にして増えた空き容量。お知らせを閉じるまで残す
+    private(set) var emptied: Int64?
     private(set) var lastRemoval: Removal?
     private(set) var progress: ScanProgress?
     private(set) var status = ""
@@ -164,6 +166,12 @@ final class AppModel {
     }
 
     // MARK: - 走査
+
+    /// 走査が終わった時におよそどれくらいになるか。進み具合の目安に使う
+    var expectedSize: Int64? {
+        if let tree { return tree.size }
+        return root == Paths.dataVolume ? VolumeInfo(path: Paths.dataVolume)?.used : nil
+    }
 
     var isBusy: Bool { isScanning || isLoading }
 
@@ -354,6 +362,45 @@ final class AppModel {
         }
     }
 
+    /// 走査中の図で使う色の番号。結果の図と同じ色にし、まだ決まっていないフォルダには仮の色を使う。
+    /// ここでは割り当てない(大きさの順が分かってから決めるため)
+    func provisionalColor(_ path: String) -> Int {
+        let key = anchor(path)
+        return folderColors[key] ?? key.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
+    }
+
+    /// 使用量の記録
+    func history() -> [(time: Date, used: Int64)] {
+        guard let root, let snapshots = try? store?.snapshots(root: root) else { return [] }
+        return snapshots.map { ($0.time, $0.used) }
+    }
+
+    // MARK: - アプリ
+
+    /// アプリと、関連するデータの大きさ。測るのに時間がかかるので、画面を移っても残す
+    private(set) var apps: [AppInfo] = []
+    private(set) var appData: [String: Int64] = [:]
+    private(set) var isLoadingApps = false
+
+    func loadApps(again: Bool = false) async {
+        guard !isLoadingApps, again || apps.isEmpty || appData.count < apps.count else { return }
+        isLoadingApps = true
+        defer { isLoadingApps = false }
+        if again || apps.isEmpty { apps = await Task.detached { AppCatalog().apps() }.value }
+        // データの大きさは後から足していく
+        for app in apps where again || appData[app.id] == nil {
+            if Task.isCancelled { break }
+            appData[app.id] = await Task.detached {
+                AppCatalog().relatedFiles(for: app).filter(\.preselected).reduce(Int64(0)) { $0 + $1.size }
+            }.value
+        }
+    }
+
+    /// 削除したアプリを一覧から外す。他のアプリは測り直さない
+    func forgetMissingApps() {
+        apps.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
+    }
+
     /// フォルダの色の番号
     func colorIndex(_ path: String) -> Int {
         let key = anchor(path)
@@ -493,6 +540,7 @@ final class AppModel {
         estimate()
         if !removed.isEmpty {
             if let after, tree === before { show(after) }
+            emptied = nil
             lastRemoval = Removal(count: removed.count, size: result.removed.reduce(0) { $0 + $1.size },
                                   freed: permanently ? result.freed : nil, trashed: result.trashed,
                                   before: before, after: after)
@@ -523,7 +571,10 @@ final class AppModel {
         await measureTrash()
     }
 
-    func dismissRemoval() { lastRemoval = nil }
+    func dismissRemoval() {
+        lastRemoval = nil
+        emptied = nil
+    }
 
     // MARK: - ゴミ箱
 
@@ -551,9 +602,11 @@ final class AppModel {
         if let after, tree === before { show(after) }
         await measureTrash()
         if let failed {
-            let freed = ByteFormat.string(max(0, (volume?.free ?? 0) - free))
-            message = failed.isEmpty ? "ゴミ箱を空にしました。空き容量が \(freed) 増えました"
-                : "\(failed.count)項目を消せませんでした: " + failed.prefix(5).joined(separator: "、")
+            let freed = max(0, (volume?.free ?? 0) - free)
+            emptied = freed
+            if !failed.isEmpty {
+                message = "\(failed.count)項目を消せませんでした: " + failed.prefix(5).joined(separator: "、")
+            }
         } else {
             message = "ゴミ箱の中を読めません。Finder で空にしてください"
         }
