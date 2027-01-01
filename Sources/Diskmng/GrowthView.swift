@@ -28,6 +28,7 @@ struct GrowthView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 UsageChart()
+                HoldingsBoard()
                 GrowthBreakdown(places: places, note: note)
                 processes
             }
@@ -84,95 +85,120 @@ struct GrowthView: View {
     }
 }
 
-/// 使用量の移り変わり。マウスを重ねると、その時点の値を出す
+/// 1日ごとの使用量の傾向。マウスを重ねると、その日の値を出す
 struct UsageChart: View {
     enum Span: String, CaseIterable {
-        case day = "24時間", month = "30日", all = "すべて"
-        var length: TimeInterval? {
+        case week = "7日", month = "30日", all = "すべて"
+        var days: Int? {
             switch self {
-            case .day: 86_400
-            case .month: 30 * 86_400
+            case .week: 7
+            case .month: 30
             case .all: nil
             }
         }
     }
 
     @Environment(AppModel.self) private var model
-    @State private var history: [(time: Date, used: Int64)] = []
-    @State private var span = Span.all
+    @State private var history: [UsageDay]?
+    @State private var span = Span.month
     @State private var pointed: Date?
 
-    private var points: [(time: Date, used: Int64)] {
-        guard let length = span.length, let last = history.last else { return history }
-        return history.filter { last.time.timeIntervalSince($0.time) <= length }
+    private var days: [UsageDay] {
+        guard let history, let last = history.last else { return [] }
+        return span.days.map { count in history.filter { last.id - $0.id <= count } } ?? history
     }
 
     var body: some View {
-        let points = points
+        let days = days
         Card {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if let first = points.first, let last = points.last, points.count > 1 {
-                    let change = last.used - first.used
-                    Image(systemName: change >= 0 ? "arrow.up.right" : "arrow.down.right")
-                        .font(.title2.bold()).foregroundStyle(change >= 0 ? .orange : .green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text((change >= 0 ? "+" : "−") + ByteFormat.string(abs(change)))
-                            .font(.title.bold()).monospacedDigit().contentTransition(.numericText())
-                        Text("\(first.time.formatted(date: .abbreviated, time: .shortened)) からの使用量の変化")
-                            .font(.caption).foregroundStyle(.secondary)
+                if let first = days.first, let last = days.last, days.count > 1 {
+                    let change = last.used - first.used, length = last.id - first.id
+                    if first.estimated {
+                        // 消した分が分からないので、増えた量としては言い切らない
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("この\(length)日間に作られたもの \(ByteFormat.string(max(0, change)))")
+                                .font(.title2.bold()).monospacedDigit().contentTransition(.numericText())
+                            Text("今残っているファイルの合計です。途中で消した分は含みません").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        let pace = change / Int64(length), sign = change >= 0 ? "+" : "−"
+                        Image(systemName: change >= 0 ? "arrow.up.right" : "arrow.down.right")
+                            .font(.title2.bold()).foregroundStyle(change >= 0 ? .orange : .green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("1日あたり \(sign)\(ByteFormat.string(abs(pace)))")
+                                .font(.title2.bold()).monospacedDigit().contentTransition(.numericText())
+                            Text("この\(length)日間で \(sign)\(ByteFormat.string(abs(change)))").foregroundStyle(.secondary)
+                        }
                     }
                 } else {
-                    Text("使用量の移り変わり").font(.headline)
+                    Text("使用量の傾向").font(.title2.bold())
                 }
                 Spacer()
                 PillPicker(selection: $span, options: Span.allCases.map { ($0, $0.rawValue) })
             }
-            if points.count > 1 {
-                chart(points).frame(height: 200).padding(.top, 8)
+            if days.count > 1 {
+                chart(days).frame(height: 210).padding(.top, 8)
+                if days.contains(where: \.estimated) {
+                    HStack(spacing: 6) {
+                        Line().stroke(model.theme.accent.opacity(0.6), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
+                            .frame(width: 22, height: 2)
+                        Text("点線は推定です。実際の増え方は、これよりゆるやかです。測った日が増えるほど、実線に替わっていきます。")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            } else if history == nil {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             } else {
-                Text("スキャンを重ねると、ここに線が伸びていきます。").foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 90)
+                VStack(spacing: 10) {
+                    Text("傾向を出すには、もう一度だけ全体のスキャンが必要です。\n今あるファイルの作成日から、過去30日の動きを推定します。")
+                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    Button("全体をスキャン") {
+                        model.section = .overview
+                        model.refresh(forceFull: true)
+                    }
+                    .buttonStyle(PillStyle(prominent: true))
+                    .disabled(model.isBusy)
+                }
+                .frame(maxWidth: .infinity, minHeight: 130)
             }
         }
-        .task(id: model.lastScan) { withAnimation(.smooth) { history = model.history() } }
+        .task(id: model.lastScan) { history = await model.usageDays() }
     }
 
-    private func chart(_ points: [(time: Date, used: Int64)]) -> some View {
-        let values = points.map { Double($0.used) / 1e9 }
-        let low = values.min()!, high = values.max()!, room = max(1, (high - low) * 0.25)
-        let whole = points.last!.time.timeIntervalSince(points[0].time)
+    private func chart(_ days: [UsageDay]) -> some View {
+        let values = days.map { Double($0.used) / 1e9 }
+        let low = values.min()!, high = values.max()!, room = max(1, (high - low) * 0.2)
         let near = pointed.flatMap { date in
-            points.min { abs($0.time.timeIntervalSince(date)) < abs($1.time.timeIntervalSince(date)) }
+            days.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
         }
-        // 長く記録がない間は、間の動きが分からないので点線にする
-        let gaps = Set(points.indices.dropFirst().filter {
-            points[$0].time.timeIntervalSince(points[$0 - 1].time) > max(3 * 3600, whole / 8)
-        })
         return Chart {
-            ForEach(points.indices, id: \.self) { index in
-                AreaMark(x: .value("時刻", points[index].time), yStart: .value("下端", low - room),
+            ForEach(days.indices, id: \.self) { index in
+                AreaMark(x: .value("日", days[index].date), yStart: .value("下端", low - room),
                          yEnd: .value("使用量", values[index]))
-                    .foregroundStyle(LinearGradient(colors: [model.theme.accent.opacity(0.28), model.theme.accent.opacity(0)],
+                    .foregroundStyle(LinearGradient(colors: [model.theme.accent.opacity(0.26), model.theme.accent.opacity(0)],
                                                     startPoint: .top, endPoint: .bottom))
             }
-            ForEach(points.indices.dropFirst(), id: \.self) { index in
+            ForEach(days.indices.dropFirst(), id: \.self) { index in
+                // 推定と、測っていない日をまたぐ所は点線にする
+                let solid = !days[index - 1].estimated && days[index].id - days[index - 1].id == 1
                 ForEach([index - 1, index], id: \.self) { end in
-                    LineMark(x: .value("時刻", points[end].time), y: .value("使用量", values[end]),
+                    LineMark(x: .value("日", days[end].date), y: .value("使用量", values[end]),
                              series: .value("区間", index))
                 }
-                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: gaps.contains(index) ? [1, 6] : []))
+                .foregroundStyle(model.theme.accent.opacity(solid ? 1 : 0.6))
+                .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: solid ? [] : [1, 5]))
             }
-            if let last = near ?? points.last {
-                if near != nil {
-                    RuleMark(x: .value("時刻", last.time)).foregroundStyle(.secondary.opacity(0.4))
-                }
-                PointMark(x: .value("時刻", last.time), y: .value("使用量", Double(last.used) / 1e9))
+            if let day = near ?? days.last {
+                if near != nil { RuleMark(x: .value("日", day.date)).foregroundStyle(.secondary.opacity(0.4)) }
+                PointMark(x: .value("日", day.date), y: .value("使用量", Double(day.used) / 1e9))
                     .symbolSize(80)
                     .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                         VStack(spacing: 1) {
-                            Text(ByteFormat.string(last.used)).font(.callout.bold()).monospacedDigit()
+                            Text((day.estimated ? "約 " : "") + ByteFormat.string(day.used)).font(.callout.bold())
+                                .monospacedDigit()
                             if near != nil {
-                                Text(last.time.formatted(date: .numeric, time: .shortened))
+                                Text(day.date.formatted(.dateTime.month().day().weekday()))
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
                         }
@@ -191,9 +217,10 @@ struct UsageChart: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 5)) { _ in AxisValueLabel() }
+            AxisMarks(values: .automatic(desiredCount: 6)) { _ in
+                AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+            }
         }
-        .chartXSelection(value: $pointed)
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
@@ -205,6 +232,12 @@ struct UsageChart: View {
                 }
             }
         }
+    }
+}
+
+private struct Line: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) }
     }
 }
 

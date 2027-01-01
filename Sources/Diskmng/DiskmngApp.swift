@@ -2,6 +2,17 @@ import AppKit
 import SwiftUI
 
 @main
+enum Main {
+    static func main() {
+        // 1時間ごとの記録では、画面を作らずに使用量だけを書いて終わる
+        if CommandLine.arguments.contains(UsageRecorder.argument) {
+            UsageRecorder.record()
+        } else {
+            DiskmngApp.main()
+        }
+    }
+}
+
 struct DiskmngApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
@@ -13,6 +24,13 @@ struct DiskmngApp: App {
                 .tint(model.theme.accent)
                 .frame(minWidth: 940, minHeight: 600)
                 .task { await model.start() }
+                .task {
+                    // 開いている間は1時間ごとに使用量だけを記録する
+                    while !Task.isCancelled {
+                        await Task.detached { UsageRecorder.record() }.value
+                        try? await Task.sleep(for: .seconds(3600))
+                    }
+                }
         }
         .commands {
             CommandGroup(replacing: .newItem) {

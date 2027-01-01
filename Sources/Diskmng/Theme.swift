@@ -81,6 +81,18 @@ struct Fill {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var records = UsageRecorder.isEnabled
+    @State private var problem: String?
+
+    /// 切り替えに失敗したら、実際の状態に戻して理由を出す
+    private func setRecords(_ on: Bool) {
+        problem = nil
+        do { try UsageRecorder.setEnabled(on) } catch { problem = error.localizedDescription }
+        records = UsageRecorder.isEnabled
+        if on, UsageRecorder.needsApproval {
+            problem = "システム設定の「一般 > ログイン項目と機能拡張」で diskmng を許可してください"
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -103,6 +115,11 @@ struct SettingsView: View {
                     Text("起動時に自動でスキャンする")
                     Text("オフの場合は前回の結果をすぐに表示し、スキャンは自分で始めます。")
                 }
+                Toggle(isOn: Binding(get: { records }, set: { setRecords($0) })) {
+                    Text("アプリを閉じている間も、使用量を記録する")
+                    Text("1時間ごとに空き容量の数字だけを書いて、すぐ終わります。スキャンはせず、常駐もしません。")
+                }
+                if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
             }
         }
         .formStyle(.grouped)

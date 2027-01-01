@@ -369,10 +369,29 @@ final class AppModel {
         return folderColors[key] ?? key.utf8.reduce(0) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
     }
 
-    /// 使用量の記録
-    func history() -> [(time: Date, used: Int64)] {
-        guard let root, let snapshots = try? store?.snapshots(root: root) else { return [] }
-        return snapshots.map { ($0.time, $0.used) }
+    /// 1日ごとの使用量。記録がない日は、ファイルの作成日から推定する
+    func usageDays() async -> [UsageDay] {
+        guard let root, let store, let tree else { return [] }
+        return await Task.detached {
+            var samples = ((try? store.snapshots(root: root)) ?? []).map { (time: $0.time, used: $0.used) }
+            // 別のボリュームを見ている時は、起動ディスクの記録を混ぜない
+            if VolumeInfo(path: root)?.device == VolumeInfo(path: Paths.dataVolume)?.device {
+                samples += (try? store.usage()) ?? []
+            }
+            // 一部のフォルダだけでは、ディスク全体の過去は推定できない
+            let whole = root == Paths.dataVolume
+            return UsageDay.series(samples: samples, created: whole ? tree.createdByDay() : [:])
+        }.value
+    }
+
+    /// 大きさと増減を並べる銘柄と、比べた時点
+    func holdings() async -> (holdings: [Holding], since: Date?) {
+        guard let root, let store, let tree else { return ([], nil) }
+        let rules = rules
+        return await Task.detached {
+            let picked = Holding.pick(tree, rules: rules)
+            return (try? Holding.compare(picked, store: store, root: root)) ?? (picked, nil)
+        }.value
     }
 
     // MARK: - アプリ

@@ -45,6 +45,7 @@ public struct ScanOptions: Sendable {
 public final class DiskScanner: @unchecked Sendable {
     private let options: ScanOptions
     private let device: Int32
+    private let days = DayIndex()
     private let now = Int64(Date().timeIntervalSince1970)
 
     private let condition = NSCondition()
@@ -156,6 +157,7 @@ public final class DiskScanner: @unchecked Sendable {
         node.bigFiles = []
         node.links = []
         node.inodes = []
+        node.created = []
         node.children = []
         guard let entries = Listing.entries(at: node.path, device: device) else {
             // 別ボリュームは対象外。権限などで読めない場所だけを未計測にする
@@ -167,6 +169,7 @@ public final class DiskScanner: @unchecked Sendable {
 
         var descend: [DirNode] = []
         var linkedSize: Int64 = 0
+        var created: [Int: Int64] = [:]
         for entry in entries {
             if entry.isDirectory {
                 // 未ダウンロードのフォルダには入らない(取得が走るため)
@@ -192,10 +195,15 @@ public final class DiskScanner: @unchecked Sendable {
             node.inodes.append(entry.inode)
             node.ownSize += size
             if recent { node.ownRecent += size }
+            if size > 0, now - entry.created < UsageDay.estimateWindow {
+                created[days.index(Date(timeIntervalSince1970: TimeInterval(entry.created))), default: 0] += size
+            }
             if size >= options.bigFileThreshold {
                 node.bigFiles.append(BigFile(name: entry.name, size: size, modified: entry.modified))
             }
         }
+
+        node.created = created.map { CreatedBytes(day: $0.key, bytes: $0.value) }
 
         lock.lock()
         reading = node

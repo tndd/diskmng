@@ -15,6 +15,12 @@ public struct LinkedFile: Sendable, Hashable {
     public var recent: Bool
 }
 
+/// ある日に作られたファイルの合計。day は DayIndex の番号
+public struct CreatedBytes: Sendable, Hashable {
+    public var day: Int
+    public var bytes: Int64
+}
+
 /// ディレクトリ1つ分の集計。ファイルは大きいものだけを保持し、残りは必要になった時に読む。
 /// 書き換えるのは走査中だけで、画面に渡した後は変更しない。
 public final class DirNode: @unchecked Sendable {
@@ -31,6 +37,8 @@ public final class DirNode: @unchecked Sendable {
     public var bigFiles: [BigFile] = []
     /// ハードリンクでないファイルの inode。後からリンクが作られた時に、元のフォルダを探す
     public var inodes: [UInt64] = []
+    /// 最近作られたファイルの、作成日ごとの合計(ハードリンクは含めない)。記録がない日の推定に使う
+    public var created: [CreatedBytes] = []
     /// ハードリンク。ownSize と ownRecent には含めない
     public var links: [LinkedFile] = []
     /// links のうち、このフォルダで数えることにしたもの(aggregate で決める)
@@ -105,6 +113,7 @@ public final class DirNode: @unchecked Sendable {
         node.bigFiles = bigFiles
         node.links = links
         node.inodes = inodes
+        node.created = created
         node.countedLinks = countedLinks
         node.size = size
         node.files = files

@@ -37,6 +37,7 @@ public final class Store: @unchecked Sendable {
         url = directory.appendingPathComponent("diskmng.sqlite")
         guard sqlite3_open(url.path, &db) == SQLITE_OK else { throw StoreError(description: "記録を開けません") }
         try exec("""
+        PRAGMA busy_timeout=5000;
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY, root TEXT, time REAL, uuid TEXT,
@@ -49,6 +50,7 @@ public final class Store: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS removals(time REAL, path TEXT, size INTEGER);
         CREATE TABLE IF NOT EXISTS links(root TEXT, dir INTEGER, name TEXT, inode INTEGER, size INTEGER,
           modified INTEGER, recent INTEGER);
+        CREATE TABLE IF NOT EXISTS usage(time REAL, used INTEGER);
         """)
         try migrate()
     }
@@ -61,6 +63,10 @@ public final class Store: @unchecked Sendable {
         try query("PRAGMA user_version") { version = sqlite3_column_int($0, 0) }
         if version < 1 {
             try exec("ALTER TABLE dirs ADD COLUMN inodes BLOB; UPDATE snapshots SET full_time=0; PRAGMA user_version=1")
+        }
+        // 版2: 作成日ごとの合計を記録する。今の木にはないので、次は全体を走査する
+        if version < 2 {
+            try exec("ALTER TABLE dirs ADD COLUMN created BLOB; UPDATE snapshots SET full_time=0; PRAGMA user_version=2")
         }
     }
 
@@ -145,7 +151,7 @@ public final class Store: @unchecked Sendable {
         defer { lock.unlock() }
         var nodes: [Int64: DirNode] = [:]
         var top: DirNode?
-        try query("SELECT id,parent,name,size,files,recent,modified,unreadable,inodes FROM dirs WHERE root=? ORDER BY id",
+        try query("SELECT id,parent,name,size,files,recent,modified,unreadable,inodes,created FROM dirs WHERE root=? ORDER BY id",
                   [.text(root)]) { s in
             let parent = nodes[sqlite3_column_int64(s, 1)]
             let node = DirNode(name: text(s, 2), parent: parent)
@@ -158,6 +164,13 @@ public final class Store: @unchecked Sendable {
                 let raw = UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(s, 8)))
                 node.inodes = stride(from: 0, to: raw.count, by: 8).map {
                     raw.loadUnaligned(fromByteOffset: $0, as: UInt64.self)
+                }
+            }
+            if let bytes = sqlite3_column_blob(s, 9) {
+                let raw = UnsafeRawBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(s, 9)))
+                node.created = stride(from: 0, to: raw.count, by: 16).map {
+                    CreatedBytes(day: Int(raw.loadUnaligned(fromByteOffset: $0, as: Int64.self)),
+                                 bytes: raw.loadUnaligned(fromByteOffset: $0 + 8, as: Int64.self))
                 }
             }
             nodes[sqlite3_column_int64(s, 0)] = node
@@ -197,7 +210,7 @@ public final class Store: @unchecked Sendable {
             ])
             let id = sqlite3_last_insert_rowid(db)
 
-            let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?,?)")
+            let dir = try prepare("INSERT INTO dirs VALUES(?,?,?,?,?,?,?,?,?,?,?)")
             let big = try prepare("INSERT INTO big_files VALUES(?,?,?,?,?)")
             let history = try prepare("INSERT OR REPLACE INTO dir_history VALUES(?,?,?)")
             let link = try prepare("INSERT INTO links VALUES(?,?,?,?,?,?,?)")
@@ -214,9 +227,17 @@ public final class Store: @unchecked Sendable {
                     try step(dir, [root, .int(current), .int(parent), .text(node.name), .int(node.ownSize),
                                    .int(Int64(node.ownFiles)), .int(node.ownRecent), .int(node.ownModified),
                                    .int(node.unreadable ? 1 : 0),
-                                   .blob(node.inodes.withUnsafeBytes { Data($0) })])
+                                   .blob(node.inodes.withUnsafeBytes { Data($0) }),
+                                   .blob(node.created.flatMap { [Int64($0.day), $0.bytes] }.withUnsafeBytes { Data($0) })])
                     for file in node.bigFiles {
                         try step(big, [root, .int(current), .text(file.name), .int(file.size), .int(file.modified)])
+                        // 大きいファイルは、フォルダと同じように移り変わりも残す
+                        let filePath = path.hasSuffix("/") ? path + file.name : path + "/" + file.name
+                        seen.insert(filePath)
+                        let old = previous[filePath]
+                        if old == nil || abs(file.size - old!) >= historyDelta {
+                            try step(history, [.int(id), .text(filePath), .int(file.size)])
+                        }
                     }
                     for file in node.links {
                         try step(link, [root, .int(current), .text(file.name), .int(Int64(bitPattern: file.inode)),
@@ -259,6 +280,47 @@ public final class Store: @unchecked Sendable {
             WHERE s.root=? AND s.id<=? GROUP BY h.path
             """, [.text(root), .int(snapshot ?? Int64.max)]) { s in
             result[text(s, 0)] = sqlite3_column_int64(s, 1)
+        }
+        return result
+    }
+
+    /// 指定したパスの、記録された大きさの移り変わり。古い順
+    public func histories(root: String, paths: Set<String>) throws -> [String: [(time: Date, size: Int64)]] {
+        lock.lock()
+        defer { lock.unlock() }
+        var result: [String: [(time: Date, size: Int64)]] = [:]
+        try query("""
+            SELECT h.path, s.time, h.size FROM snapshots s JOIN dir_history h ON h.snapshot=s.id
+            WHERE s.root=? ORDER BY s.id
+            """, [.text(root)]) { s in
+            let path = text(s, 0)
+            guard paths.contains(path) else { return }
+            result[path, default: []].append((Date(timeIntervalSince1970: sqlite3_column_double(s, 1)),
+                                              sqlite3_column_int64(s, 2)))
+        }
+        return result
+    }
+
+    // MARK: - 使用量
+
+    /// 起動ディスクの使用量だけを記録する。走査はしないので一瞬で終わる。
+    /// 7日より前は1日1件に減らす
+    public func recordUsage(_ used: Int64, time: Date = Date()) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("INSERT INTO usage VALUES(?,?)", [.real(time.timeIntervalSince1970), .int(used)])
+        try run("""
+            DELETE FROM usage WHERE time<? AND rowid NOT IN
+              (SELECT rowid FROM (SELECT rowid, MAX(time) FROM usage GROUP BY CAST(time/86400 AS INTEGER)))
+            """, [.real(time.timeIntervalSince1970 - 7 * 86_400)])
+    }
+
+    public func usage() throws -> [(time: Date, used: Int64)] {
+        lock.lock()
+        defer { lock.unlock() }
+        var result: [(time: Date, used: Int64)] = []
+        try query("SELECT time,used FROM usage ORDER BY time") { s in
+            result.append((Date(timeIntervalSince1970: sqlite3_column_double(s, 0)), sqlite3_column_int64(s, 1)))
         }
         return result
     }
