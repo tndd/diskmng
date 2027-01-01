@@ -68,6 +68,7 @@ struct CapacityLegend: View {
             }
         }
         .font(.callout)
+        .help((model.tree?.unreadableCount).map { $0 > 0 ? "権限がなく測れなかったフォルダ: \($0.formatted())か所" : "" } ?? "")
         .fixedSize()
         .accessibilityElement(children: .combine)
     }

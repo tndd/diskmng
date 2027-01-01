@@ -157,13 +157,9 @@ struct SettingsView: View {
                 }
             }
             SwiftUI.Section("スキャン") {
-                Toggle(isOn: $model.scanOnLaunch) {
-                    Text("起動時に自動でスキャンする")
-                    Text("オフの場合は前回の結果をすぐに表示し、スキャンは自分で始めます。")
-                }
+                Toggle("起動時に自動でスキャンする", isOn: $model.scanOnLaunch)
                 Toggle(isOn: Binding(get: { records }, set: { setRecords($0) })) {
-                    Text("アプリを閉じている間も、使用量を記録する")
-                    Text("1時間ごとに空き容量の数字だけを書いて、すぐ終わります。スキャンはせず、常駐もしません。")
+                    Text("閉じている間も、1時間ごとに使用量を記録する")
                 }
                 if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
             }

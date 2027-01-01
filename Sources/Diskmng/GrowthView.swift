@@ -49,7 +49,7 @@ struct GrowthView: View {
                 HStack(spacing: 10) {
                     PillPicker(selection: $span, options: GrowthSpan.allCases.map { ($0, $0.rawValue) })
                     if let since = data?.since {
-                        Text("\(since.formatted(date: .numeric, time: .shortened)) の記録と比べています")
+                        Text("\(since.formatted(date: .numeric, time: .shortened)) から")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     // 期間を変えた時は、前の図を見せたまま集め直す
@@ -58,7 +58,7 @@ struct GrowthView: View {
                 }
                 if let data {
                     GrowthBreakdown(places: data.places, note: data.interval.map { "この\(spanText($0))で増えた分" }
-                                    ?? "直近7日に作られたファイルからの推定です").rises(0)
+                                    ?? "直近7日に作られたファイルからの推定").rises(0)
                     UsageChart(days: data.days).rises(1)
                     HoldingsBoard(holdings: data.holdings, since: data.since).rises(2)
                     processes.rises(3)
@@ -67,8 +67,9 @@ struct GrowthView: View {
                 }
             }
             .frame(maxWidth: 820)
-            .padding(24)
+            .padding([.horizontal, .top], 24)
             .frame(maxWidth: .infinity)
+            BarSpace(section: .growth)
         }
         .task(id: key) {
             // 見えていない間は集めず、次に開いた時に集める
@@ -87,11 +88,7 @@ struct GrowthView: View {
         Card {
             HStack {
                 IconTile(symbol: "pencil.line", color: model.theme.accent)
-                VStack(alignment: .leading) {
-                    Text("今書き込んでいるプロセス").font(.headline)
-                    Text("参考の値です。増加量とは一致せず、権限のないプロセスは含みません")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text("今書き込んでいるプロセス").font(.headline)
                 Spacer()
                 if sampling { Orbit() }
                 Button(sampling ? "調べています…" : "3秒間調べる") {
@@ -134,11 +131,10 @@ struct UsageChart: View {
                 if let first = days.first, let last = days.last, days.count > 1 {
                     let change = last.used - first.used, length = last.id - first.id
                     if first.estimated {
-                        // 消した分が分からないので、増えた量としては言い切らない
+                        // 消した分が分からないので、増えた量とは書かない
                         VStack(alignment: .leading, spacing: 2) {
                             Text("この\(length)日間に作られたもの \(ByteFormat.string(max(0, change)))")
                                 .font(.title2.bold()).monospacedDigit().contentTransition(.numericText())
-                            Text("今残っているファイルの合計です。途中で消した分は含みません").foregroundStyle(.secondary)
                         }
                     } else {
                         let pace = change / Int64(length), sign = change >= 0 ? "+" : "−"
@@ -161,14 +157,13 @@ struct UsageChart: View {
                     HStack(spacing: 6) {
                         Line().stroke(model.theme.accent.opacity(0.6), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
                             .frame(width: 22, height: 2)
-                        Text("点線は推定です。実際の増え方は、これよりゆるやかです。測った日が増えるほど、実線に替わっていきます。")
+                        Text("推定")
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
                 VStack(spacing: 10) {
-                    Text("傾向を出すには、もう一度だけ全体のスキャンが必要です。\n今あるファイルの作成日から、過去30日の動きを推定します。")
-                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    Text("まだ記録がありません").foregroundStyle(.secondary)
                     Button("全体をスキャン") {
                         model.section = .overview
                         model.refresh(forceFull: true)

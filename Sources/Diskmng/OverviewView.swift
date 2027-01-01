@@ -27,16 +27,16 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 16) {
                 hero(look, ready: drawn != nil || last != nil)
                 trashCard
-                CandidateGroup(title: "すぐ消せるもの", note: "消しても必要な時に自動で作り直されます", group: .easy)
-                CandidateGroup(title: "確認してから消すもの", note: "失うものがあり得ます。開いて、中身を見て選んでください", group: .caution)
-                CandidateGroup(title: "使っているプロジェクトの生成物", note: "作り直せますが、次のビルドに時間がかかります", group: .active)
-                anomalies
+                CandidateGroup(title: "すぐ消せるもの", group: .easy)
+                CandidateGroup(title: "確認してから消すもの", group: .caution)
+                CandidateGroup(title: "使っているプロジェクトの生成物", group: .active)
+                if !model.report.anomalies.isEmpty { anomalies }
                 if !model.hasFullDiskAccess { AccessNotice() }
             }
             .frame(maxWidth: 820)
-            .padding(24)
-            .padding(.bottom, BottomBar.room)
+            .padding([.horizontal, .top], 24)
             .frame(maxWidth: .infinity)
+            BarSpace(section: .overview)
         }
         .onChange(of: current, initial: true) { _, new in
             if let new { draw(new) }
@@ -54,7 +54,7 @@ struct OverviewView: View {
     }
 
     private func hero(_ look: CapacityLook?, ready: Bool) -> some View {
-        let easy = look?.easy ?? 0, caution = look?.caution ?? 0
+        let easy = look?.easy ?? 0
         return Card {
             HStack(spacing: 28) {
                 if let look { CapacityRing(look: look, appearing: !ready) }
@@ -70,18 +70,10 @@ struct OverviewView: View {
                                  : "すぐ消せる大きなものはありません")
                                 .font(.title.bold())
                                 .contentTransition(.numericText())
-                            if caution > 0 {
-                                Text("中身を確認すれば、さらに \(ByteFormat.string(caution))")
-                                    .foregroundStyle(.secondary)
-                            }
                         }
                     }
                     if let look { CapacityLegend(look: look, ready: ready) }
                     ChangeLine()
-                    if let count = model.tree?.unreadableCount, count > 0 {
-                        Text("権限がなく測れなかったフォルダが \(count.formatted()) か所あります")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -94,10 +86,7 @@ struct OverviewView: View {
             Card {
                 HStack(spacing: 12) {
                     IconTile(symbol: "trash", color: .secondary)
-                    VStack(alignment: .leading) {
-                        Text("ゴミ箱に \(ByteFormat.string(size)) あります").bold()
-                        Text("空にするまで、空き容量は増えません").font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text("ゴミ箱に \(ByteFormat.string(size))").bold()
                     Spacer()
                     Button("中を見る") { NSWorkspace.shared.open(URL(fileURLWithPath: TrashBin().path)) }
                     Button("空にする…") { model.confirmsEmptying = true }.disabled(model.isBusy)
@@ -109,12 +98,6 @@ struct OverviewView: View {
     private var anomalies: some View {
         Card {
             Text("気になる増え方").bold()
-            if model.report.anomalies.isEmpty {
-                Text(model.report.interval == nil
-                     ? "比較できる記録がまだありません。1時間以上あけてスキャンすると表示されます。"
-                     : "異常な増え方は見つかりませんでした。")
-                .foregroundStyle(.secondary)
-            }
             ForEach(model.report.anomalies) { anomaly in
                 Divider()
                 AnomalyRow(anomaly: anomaly)
@@ -154,7 +137,6 @@ private struct CandidateGroup: View {
     @State private var opened = Set<String>()
     @State private var full = Set<String>()
     let title: String
-    let note: String
     let group: Candidate.Group
 
     /// 開いた時に最初に見せる数
@@ -167,7 +149,6 @@ private struct CandidateGroup: View {
             Card {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).bold()
-                    Text(note).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Text(ByteFormat.string(list.reduce(0) { $0 + $1.size })).bold().monospacedDigit()
                 }
@@ -207,7 +188,7 @@ private struct CandidateGroup: View {
                     VStack(alignment: .leading) {
                         // 1か所だけなら、何のものか分かる名前にする
                         Text(paths.count == 1 && Self.generic.contains(candidate.title) ? name(paths[0]) : candidate.title)
-                        Text(paths.count > 1 ? "\(Paths.short(candidate.detail))・\(count) / \(paths.count)か所" : Paths.short(candidate.detail))
+                        Text(caption(candidate, chosen: count))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
@@ -260,6 +241,13 @@ private struct CandidateGroup: View {
         }
         .padding(.leading, 42)
         .transition(.opacity)
+    }
+
+    /// 見出しで分かることは繰り返さない
+    private func caption(_ candidate: Candidate, chosen: Int) -> String {
+        let places = "\(chosen) / \(candidate.places.count)か所"
+        if candidate.group == .active { return candidate.places.count > 1 ? places : Paths.short(candidate.paths[0]) }
+        return Paths.short(candidate.detail) + (candidate.places.count > 1 ? "・" + places : "")
     }
 
     /// 「node_modules」だけでは何のものか分からないので、プロジェクトの名前を使う

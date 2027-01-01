@@ -3,9 +3,6 @@ import SwiftUI
 
 /// 画面下に浮かぶ帯。どの画面でも1本だけにし、今いちばん必要なものを出す
 struct BottomBar: View {
-    /// 帯に隠れないように、各画面の下に空けておく高さ
-    static let room: CGFloat = 84
-
     @Environment(AppModel.self) private var model
     /// 結果のお知らせを大きく出しているか。しばらくしたら小さくする
     @State private var noticing = false
@@ -21,6 +18,8 @@ struct BottomBar: View {
         if model.removing != nil && showsWork { return .work }
         if model.isScanning && !model.isBuilding { return .scan }
         if hasNotice && noticing { return .result }
+        // 図では、右の情報の中に操作を置く。図を隠さないため
+        if model.actsInInspector { return .none }
         if !chosen.isEmpty && !model.isBuilding { return .selection }
         return hasNotice ? .notice : .none
     }
@@ -80,21 +79,34 @@ struct BottomBar: View {
     }
 }
 
+extension AppModel {
+    var actsInInspector: Bool { section == .disk && showsInspector }
+}
+
+/// 一覧の最後が帯に隠れないようにする余白。帯が出ている時だけ空ける
+struct BarSpace: View {
+    @Environment(AppModel.self) private var model
+    let section: Section
+
+    var body: some View {
+        let inDisk = section == .disk && model.showsInspector
+        let shown = model.removing != nil || model.isScanning
+            || !inDisk && (model.lastRemoval != nil || model.emptied != nil || !model.chosen(in: section).isEmpty)
+        Color.clear.frame(height: shown ? 84 : 16)
+    }
+}
+
 /// 選んだものの合計と、消す操作。全部の画面で共通
 private struct SelectionBar: View {
     @Environment(AppModel.self) private var model
-    @State private var confirming = false
     let chosen: [Chosen]
 
     var body: some View {
         let careful = chosen.count { $0.level != .regenerable }
         ActionBar {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(chosen.count)件・\(ByteFormat.string(chosen.reduce(0) { $0 + $1.size }))")
-                    .font(.headline).monospacedDigit().contentTransition(.numericText())
-                Text(careful == 0 ? "どれも必要な時に作り直されます" : "\(careful)件は、消すと失うものがあり得ます")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            Text("\(chosen.count)件・\(ByteFormat.string(chosen.reduce(0) { $0 + $1.size }))")
+                .font(.headline).monospacedDigit().contentTransition(.numericText())
+            if careful > 0 { SafetyBadge(level: .caution, count: careful) }
             Spacer()
             if model.lastRemoval?.trashed.isEmpty == false {
                 Button("直前の削除を元に戻す", systemImage: "arrow.uturn.backward") { Task { await model.undoRemoval() } }
@@ -102,16 +114,64 @@ private struct SelectionBar: View {
                     .help("直前の削除を元に戻す")
             }
             Button("解除") { model.clearChoice() }
-            if careful == 0 {
-                // 作り直せるものはゴミ箱に置いても空きが増えないので、確かめてからそのまま消せるようにする
-                Button("ゴミ箱に入れる") { remove(permanently: false) }
-                Button("すぐに空ける…") { confirming = true }.buttonStyle(PillStyle(prominent: true))
-            } else {
-                PermanentMenu { confirming = true }
-                Button("ゴミ箱に入れる") { remove(permanently: false) }.buttonStyle(PillStyle(prominent: true))
-            }
+            RemoveButtons(chosen: chosen)
         }
         .disabled(model.isBusy)
+    }
+}
+
+/// 「ディスク」の画面で、右の情報の下に置く操作
+struct InspectorActions: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let chosen = model.chosen
+        if !chosen.isEmpty || model.lastRemoval?.trashed.isEmpty == false {
+            VStack(spacing: 8) {
+                if chosen.count > 1 {
+                    HStack {
+                        Text("\(chosen.count)件・\(ByteFormat.string(chosen.reduce(0) { $0 + $1.size }))")
+                            .font(.headline).monospacedDigit().contentTransition(.numericText())
+                        Spacer()
+                        Button("解除") { model.clearChoice() }.controlSize(.small)
+                    }
+                }
+                if !chosen.isEmpty { RemoveButtons(chosen: chosen, wide: true) }
+                if model.lastRemoval?.trashed.isEmpty == false {
+                    Button { Task { await model.undoRemoval() } } label: {
+                        Label("直前の削除を元に戻す", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .controlSize(.large)
+            .disabled(model.isBusy)
+            .padding(16)
+        }
+    }
+}
+
+/// 消すボタンと、完全に消す時の確認
+private struct RemoveButtons: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirming = false
+    let chosen: [Chosen]
+    /// 幅いっぱいに縦に並べる
+    var wide = false
+
+    var body: some View {
+        Group {
+            if chosen.allSatisfy({ $0.level == .regenerable }) {
+                // 作り直せるものはゴミ箱に置いても空きが増えないので、確かめてからそのまま消せるようにする
+                Button { remove(permanently: false) } label: { label("ゴミ箱に入れる") }
+                Button { confirming = true } label: { label("すぐに空ける…") }.buttonStyle(PillStyle(prominent: true))
+            } else {
+                HStack(spacing: 12) {
+                    PermanentMenu { confirming = true }
+                    Button { remove(permanently: false) } label: { label("ゴミ箱に入れる") }
+                        .buttonStyle(PillStyle(prominent: true))
+                }
+            }
+        }
         .confirmationDialog("\(chosen.count)件(\(ByteFormat.string(chosen.reduce(0) { $0 + $1.size })))を完全に削除しますか?",
                             isPresented: $confirming) {
             Button("完全に削除", role: .destructive) { remove(permanently: true) }
@@ -121,6 +181,8 @@ private struct SelectionBar: View {
                  + (chosen.count > 5 ? "\nほか\(chosen.count - 5)件" : ""))
         }
     }
+
+    private func label(_ title: String) -> some View { Text(title).frame(maxWidth: wide ? .infinity : nil) }
 
     private func remove(permanently: Bool) { Task { await model.remove(chosen, permanently: permanently) } }
 }
@@ -165,11 +227,11 @@ private struct RemovalBanner: View {
         ActionBar {
             DoneMark()
             if let freed = model.emptied {
-                text("\(ByteFormat.string(freed)) の空きを取り戻しました", "ゴミ箱は空です")
+                text("\(ByteFormat.string(freed)) の空きを取り戻しました")
             } else if let removal = model.lastRemoval {
                 text("\(removal.count)項目(\(ByteFormat.string(removal.size)))を"
                      + (removal.freed == nil ? "ゴミ箱に入れました" : "削除しました"),
-                     removal.freed.map { "空き容量が \(ByteFormat.string($0)) 増えました" } ?? "ゴミ箱を空にすると、空き容量が増えます")
+                     removal.freed.map { "空き容量 +\(ByteFormat.string($0))" })
             }
             Spacer()
             if model.emptied == nil, let removal = model.lastRemoval, removal.freed == nil {
@@ -184,10 +246,10 @@ private struct RemovalBanner: View {
         .disabled(model.isBusy)
     }
 
-    private func text(_ title: String, _ note: String) -> some View {
+    private func text(_ title: String, _ note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title).font(.headline)
-            Text(note).font(.caption).foregroundStyle(.secondary)
+            if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }

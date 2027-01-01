@@ -40,7 +40,8 @@ struct AppsView: View {
                             .overlay {
                                 RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08))
                             }
-                            .padding(.trailing, 12).padding(.bottom, BottomBar.room)
+                            .padding(.trailing, 12)
+                            .padding(.bottom, library.checked.isEmpty && model.lastRemoval == nil ? 12 : 84)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
@@ -100,8 +101,8 @@ struct AppsView: View {
                 }
             }
             .padding(20)
-            .padding(.bottom, BottomBar.room)
             .animation(.smooth(duration: 0.35), value: apps.map(\.id))
+            BarSpace(section: .apps)
         }
         .overlay {
             if apps.isEmpty && !library.isLoading {
@@ -153,15 +154,11 @@ struct AppsView: View {
                 }
                 .disabled(app.isSystem)
             }
-        } else {
-            EmptyNote(symbol: "square.grid.2x2", title: "アプリを選んでください", note: "一緒に消せる関連ファイルも表示します。")
         }
     }
 
     private var leftoverList: some View {
         VStack(spacing: 0) {
-            Text("対応するアプリが見つからないデータです。コマンドラインの道具が使っている場合もあるので、確認してから削除してください。")
-                .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.bottom, 12)
             ScrollView {
                 LazyVStack(spacing: 6) {
                     if library.leftovers == nil { GhostRows().transition(.opacity) }
@@ -170,7 +167,7 @@ struct AppsView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, BottomBar.room)
+                BarSpace(section: .apps)
             }
         }
     }

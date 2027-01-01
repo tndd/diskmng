@@ -49,6 +49,7 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
     @Binding var selection: Set<String>
     var style = Style.check
     var spacing: CGFloat = 6
+    var section = Section.files
     /// ダブルクリックと return
     var open: ((Element) -> Void)?
     /// スペースキー
@@ -116,7 +117,7 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, BottomBar.room)
+                BarSpace(section: section)
             }
             .focusable()
             .focused($focused)

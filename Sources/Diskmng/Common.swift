@@ -58,9 +58,11 @@ extension Safety {
 /// 色だけに頼らず、記号と文字も付ける
 struct SafetyBadge: View {
     let level: Safety
+    /// 「要確認 2件」のように数を添える
+    var count: Int?
     var body: some View {
         let color = level == .unknown ? Color.secondary : Palette.safety(level)
-        Label(level.rawValue, systemImage: level.symbol)
+        Label(level.rawValue + (count.map { " \($0)件" } ?? ""), systemImage: level.symbol)
             .font(.caption.weight(.medium))
             .foregroundStyle(color)
             .padding(.horizontal, 8).padding(.vertical, 3)

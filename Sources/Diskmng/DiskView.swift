@@ -4,7 +4,6 @@ import SwiftUI
 
 struct DiskView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("inspector") private var inspector = true
     @State private var preview: URL?
 
     var body: some View {
@@ -16,17 +15,14 @@ struct DiskView: View {
                 case .sunburst: SunburstView()
                 case .list: FileListView()
                 }
-                if model.mode != .list {
-                    // 選んだ時に帯が出ても図の大きさが変わらないように、いつも同じ高さを空けておく
-                    Text(model.mode == .treemap ? "クリックで中身を展開、ダブルクリックで移動、⌘クリックで複数を選択"
-                         : "中央をクリックで上の階層、ダブルクリックで移動、⌘クリックで複数を選択")
-                        .font(.caption).foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity).frame(height: BottomBar.room - 10)
-                }
             }
-            if inspector {
+            if model.showsInspector {
                 Divider()
-                InspectorView(preview: $preview).frame(width: 260)
+                VStack(spacing: 0) {
+                    InspectorView(preview: $preview).frame(maxHeight: .infinity)
+                    InspectorActions()
+                }
+                .frame(width: 260)
             }
         }
         .onKeyPress(.space) {
@@ -70,7 +66,7 @@ struct DiskView: View {
                 .menuStyle(.borderlessButton).fixedSize()
             }
             Text(ByteFormat.string(model.current?.size ?? 0)).monospacedDigit().bold()
-            Button("情報", systemImage: "sidebar.trailing") { inspector.toggle() }
+            Button("情報", systemImage: "sidebar.trailing") { model.showsInspector.toggle() }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).help("右の情報を出すか隠す")
         }
         .padding(.horizontal, 12)
@@ -85,6 +81,9 @@ struct ItemMenu: View {
 
     var body: some View {
         if !paths.isEmpty {
+            if paths.count == 1, let node = model.tree?.node(at: paths[0]) {
+                Button("中へ移動", systemImage: "arrow.down.right") { model.open(node); model.section = .disk }
+            }
             Button("ゴミ箱に入れる", systemImage: "trash") { model.moveToTrash(paths) }.disabled(model.isBusy)
             Button("Finder で表示", systemImage: "folder") { model.showInFinder(paths) }
         }

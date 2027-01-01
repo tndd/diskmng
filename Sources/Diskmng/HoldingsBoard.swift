@@ -18,12 +18,9 @@ struct HoldingsBoard: View {
     var body: some View {
         Card {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("銘柄ボード").font(.title2.bold())
-                    Text(since == nil ? "スキャンを重ねると、増減の色が付きます" : "面積が大きさ、色が増減です").foregroundStyle(.secondary)
-                }
+                Text("銘柄ボード").font(.title2.bold())
                 Spacer()
-                scale
+                if since != nil { scale }
             }
             map(holdings).frame(height: 340).padding(.vertical, 6)
             PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })

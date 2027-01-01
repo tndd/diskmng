@@ -71,7 +71,7 @@ struct FileListView: View {
                 PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
             }
             .padding(.horizontal, 16).padding(.bottom, 10)
-            CardList(items: rows, selection: $model.selection, style: .select, spacing: 1,
+            CardList(items: rows, selection: $model.selection, style: .select, spacing: 1, section: .disk,
                      open: { model.activate($0.id) }, fold: fold,
                      paths: { $0.item.kind == .rest ? [] : [$0.item.path] }, row: line)
         }

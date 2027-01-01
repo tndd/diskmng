@@ -91,6 +91,10 @@ final class AppModel {
     /// 表示中のフォルダ直下(ファイルも含む)
     private(set) var items: [Item] = []
     var selection = Set<String>()
+    /// 右の情報を出しているか
+    var showsInspector = UserDefaults.standard.object(forKey: "inspector") as? Bool ?? true {
+        didSet { defaults.set(showsInspector, forKey: "inspector") }
+    }
     var expanded = Set<String>()
     /// ツリーマップの図で、クリックして中身を展開したフォルダ
     var unfolded = Set<String>()

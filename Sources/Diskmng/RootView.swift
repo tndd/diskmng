@@ -190,8 +190,7 @@ private struct RootToolbar: ToolbarContent {
 private struct DropHint: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        EmptyNote(symbol: "square.and.arrow.down", title: "ここに落としてください",
-                  note: "アプリなら関連ファイルごと消す準備をし、ほかのものは場所を見せます。")
+        EmptyNote(symbol: "square.and.arrow.down", title: "ここに落とす")
             .background(.ultraThinMaterial, in: shape)
             .overlay { shape.strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [8, 6])) }
             .padding(16)
@@ -216,13 +215,7 @@ struct WelcomeView: View {
         VStack(spacing: 20) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 104, height: 104)
                 .accessibilityHidden(true)
-            VStack(spacing: 8) {
-                Text("ディスクの空きを取り戻しましょう").font(.largeTitle.bold())
-                Text("何が場所を取っているかを調べ、消してよいものを理由つきで示します。\nスキャンは読み取るだけで、何も消しません。")
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(.secondary)
-            }
+            Text("diskmng").font(.largeTitle.bold())
             Button {
                 model.select(root: Paths.dataVolume)
             } label: {
@@ -235,28 +228,26 @@ struct WelcomeView: View {
                 Button("ホームだけ") { model.select(root: NSHomeDirectory()) }
                 Button("フォルダを選ぶ…") { model.chooseFolder() }
             }
-            Text("ファイルの量によって、数十秒から1分ほどかかります").font(.caption).foregroundStyle(.secondary)
             if !model.hasFullDiskAccess { AccessNotice().frame(maxWidth: 520) }
         }
         .padding(24)
     }
 }
 
+/// フルディスクアクセスがない時だけ出す、1行の案内
 struct AccessNotice: View {
     var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("フルディスクアクセスは任意です", systemImage: "lock")
-                    .font(.headline)
-                Text("許可しなくても使えます。ただしメールや他のアプリのデータなど、macOS が保護している場所は「未計測」になり、合計が実際より小さくなります。含めたい場合は、システム設定の「プライバシーとセキュリティ > フルディスクアクセス」で diskmng を許可してください。")
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("システム設定を開く") {
+        Card {
+            HStack(spacing: 12) {
+                IconTile(symbol: "lock", color: .secondary)
+                Text("許可がなく、測れていない場所があります")
+                Spacer()
+                Button("許可する…") {
                     NSWorkspace.shared.open(URL(string:
                         "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                 }
+                .help("システム設定のフルディスクアクセスで diskmng をオンにします")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(4)
         }
     }
 }

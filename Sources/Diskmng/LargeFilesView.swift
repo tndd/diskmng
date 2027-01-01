@@ -72,8 +72,7 @@ struct LargeFilesView: View {
             if model.largeFiles == nil {
                 GhostRows().padding(.horizontal, 16).frame(maxHeight: .infinity, alignment: .top)
             } else if list.isEmpty {
-                EmptyNote(symbol: "sparkles", title: "該当するファイルはありません",
-                          note: "ホームの中の 50MB 以上のファイルが対象です。")
+                EmptyNote(symbol: "sparkles", title: "該当するファイルはありません")
             } else {
                 CardList(items: list, selection: $model.fileSelection,
                          preview: { preview = URL(fileURLWithPath: $0.paths[0]) },

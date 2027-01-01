@@ -33,7 +33,9 @@ struct Removal {
 /// 選んだものの削除と、取り消し。どの画面で選んでも同じ流れにする
 extension AppModel {
     /// 今の画面で選んでいるもの。画面下の帯はこれだけを見る
-    var chosen: [Chosen] {
+    var chosen: [Chosen] { chosen(in: section) }
+
+    func chosen(in section: Section) -> [Chosen] {
         switch section {
         case .overview:
             (candidates ?? []).flatMap { candidate in
