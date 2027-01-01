@@ -70,21 +70,11 @@ struct Artist {
         }
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        // 明るさは図全体で1つの光に揃える。扇形ごとに変えると、ばらばらに見える
-        NSGradient(colors: [mix(color, .white, 0.12), rgb(color), mix(color, .black, 0.12)])!
+        // 面は平らに見せる。輪に沿った帯を入れるとチューブに見えるので、図全体で1つの浅い濃淡だけにする
+        NSGradient(starting: mix(color, .white, 0.10), ending: rgb(color))!
             .draw(in: NSRect(x: 186, y: 186, width: 652, height: 652), angle: -70)
-        // 筒のように、輪の真ん中より少し外側を光らせる
-        let middle = (inner + outer) / 2
-        for step in 0..<12 {
-            let width = (outer - inner) * (0.60 - CGFloat(step) * 0.046)
-            let band = NSBezierPath()
-            band.appendArc(withCenter: center, radius: middle + (outer - inner) * 0.14, startAngle: start, endAngle: end)
-            band.lineWidth = width
-            NSColor.white.withAlphaComponent(0.015).setStroke()
-            band.stroke()
-        }
         NSGraphicsContext.restoreGraphicsState()
-        rim(path, 0.55, width: 4)
+        rim(path, 0.35, width: 3)
     }
 
     func icon() {
