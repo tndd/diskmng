@@ -5,17 +5,11 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        NavigationSplitView {
-            List(Section.allCases.filter { $0 != .developer }, selection: Binding(
-                get: { model.section == .developer ? nil : model.section },
-                set: { if let section = $0 { model.section = section } })
-            ) { section in
-                SidebarLabel(section: section).tag(section)
-            }
-            .environment(\.sidebarRowSize, .medium)
-            .safeAreaInset(edge: .bottom, spacing: 0) { developerRow }
-            .navigationSplitViewColumnWidth(min: 150, ideal: 190)
+        // 柱は細く、畳む必要がないので、いつも出しておく
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            SectionRail()
+                .navigationSplitViewColumnWidth(SectionRail.width)
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -67,23 +61,6 @@ struct RootView: View {
         }
     }
 
-    private var developerRow: some View {
-        Button {
-            model.section = .developer
-        } label: {
-            SidebarLabel(section: .developer)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(model.section == .developer ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear),
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(model.section == .developer ? .isSelected : [])
-        .padding(10)
-    }
-
     private var subtitle: String {
         guard model.tree != nil, let time = model.lastScan else { return "" }
         return "最終スキャン " + time.formatted(.relative(presentation: .named))
@@ -123,46 +100,6 @@ struct RootView: View {
             case .apps: EmptyView()
             }
         }
-    }
-}
-
-/// システム設定と同じ大きさの文字と、色の付いた角丸のアイコン
-struct SidebarLabel: View {
-    @Environment(AppModel.self) private var model
-    let section: Section
-
-    private var color: Color {
-        switch section {
-        case .overview, .apps: model.theme.mark(0)
-        case .disk: model.theme.mark(3)
-        case .files: model.theme.mark(2)
-        case .growth: model.theme.mark(1)
-        case .developer: .gray
-        }
-    }
-
-    /// アプリは App Store の「A」のアイコンを、この Mac から読んで使う
-    private static let appStore = NSWorkspace.shared.icon(forFile: "/System/Applications/App Store.app")
-
-    @ViewBuilder private var icon: some View {
-        if section == .apps {
-            // システムのアイコンは周りに余白があるので、少し大きく描いて他と揃える
-            Image(nsImage: Self.appStore).resizable().frame(width: 25, height: 25).frame(width: 20, height: 20)
-        } else {
-            Image(systemName: section.symbol)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 20, height: 20)
-                .background(color.gradient, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 7) {
-            icon.accessibilityHidden(true)
-            Text(section.rawValue).font(.system(size: 13))
-        }
-        .padding(.vertical, 1)
     }
 }
 
@@ -257,7 +194,7 @@ struct DoneMark: View {
     @State private var done = false
 
     var body: some View {
-        Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(.green)
+        Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(Palette.safety(.regenerable))
             .symbolEffect(.bounce, value: done)
             .onAppear { done = true }
     }

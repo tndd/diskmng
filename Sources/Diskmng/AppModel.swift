@@ -6,14 +6,12 @@ import SwiftUI
 enum Section: String, CaseIterable, Identifiable {
     case overview = "概要", disk = "ディスク", files = "大きなファイル", apps = "アプリ", growth = "増加", developer = "開発者向け"
     var id: String { rawValue }
-    var symbol: String {
+    /// 左の細い柱に出す短い名前
+    var short: String {
         switch self {
-        case .overview: "gauge.with.dots.needle.50percent"
-        case .disk: "internaldrive"
-        case .files: "doc.fill"
-        case .growth: "chart.line.uptrend.xyaxis"
-        case .developer: "hammer"
-        case .apps: "square.grid.2x2"
+        case .files: "ファイル"
+        case .developer: "開発"
+        default: rawValue
         }
     }
 }
