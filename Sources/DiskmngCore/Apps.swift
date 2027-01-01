@@ -1,7 +1,7 @@
 import CoreServices
 import Foundation
 
-public struct AppInfo: Sendable, Identifiable, Hashable {
+public struct AppInfo: Sendable, Identifiable, Hashable, Codable {
     public var path: String
     public var name: String
     public var bundleID: String
