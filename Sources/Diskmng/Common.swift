@@ -21,6 +21,9 @@ enum Palette {
         }
     }
 
+    /// 輪や帯のような広い塗りに使う、安全度の鮮やかな色。文字に使う safety は、明るい地では濃くしている
+    static func safetyTone(_ level: Safety) -> Color { safetyFill(level, depth: 0).color }
+
     /// 図を安全度で塗る色
     static func safetyFill(_ level: Safety, depth: Int) -> Fill {
         let hex = switch level {

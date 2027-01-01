@@ -47,7 +47,7 @@ enum Theme: String, CaseIterable, Identifiable {
     }
 
     /// 画面ごとの目印に使う色
-    func mark(_ index: Int) -> Color { Color(hex: branches[index % branches.count]) }
+    func mark(_ index: Int) -> Color { Color(mark: branches[index % branches.count]) }
 }
 
 enum Appearance: String, CaseIterable, Identifiable {
@@ -63,6 +63,14 @@ enum Appearance: String, CaseIterable, Identifiable {
     }
 }
 
+private func luminance(_ hex: Int) -> Double {
+    func linear(_ shift: Int) -> Double {
+        let value = Double(hex >> shift & 0xFF) / 255
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
+}
+
 private func blend(_ top: Int, into base: Int, _ amount: Double) -> Int {
     [16, 8, 0].reduce(0) { result, shift in
         let value = Double(top >> shift & 0xFF) * amount + Double(base >> shift & 0xFF) * (1 - amount)
@@ -71,6 +79,11 @@ private func blend(_ top: Int, into base: Int, _ amount: Double) -> Int {
 }
 
 extension Color {
+    /// 細い線や帯に使う色。濃い色は暗い地の上で沈むので、少し明るくする
+    init(mark hex: Int) {
+        self.init(light: hex, dark: luminance(hex) < 0.2 ? blend(0xFFFFFF, into: hex, 0.3) : hex)
+    }
+
     /// 外観の明暗に合わせて切り替わる色
     init(light: Int, dark: Int) {
         self.init(nsColor: NSColor(name: nil) { appearance in
@@ -89,6 +102,8 @@ extension Color {
 /// 塗りと、その上に載せる文字の色
 struct Fill {
     var color: Color
+    /// 同じものを一覧で示す時の、記号や帯の色
+    var mark: Color
     var ink: Color
 
     /// 深い階層ほど白を少し混ぜて、親と区別する
@@ -98,6 +113,7 @@ struct Fill {
             let value = Double(hex >> shift & 0xFF) / 255
             return value + (1 - value) * white
         }
+        mark = Color(mark: hex)
         let r = channel(16), g = channel(8), b = channel(0)
         color = Color(.sRGB, red: r, green: g, blue: b)
         func linear(_ value: Double) -> Double {

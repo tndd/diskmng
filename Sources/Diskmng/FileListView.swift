@@ -81,7 +81,7 @@ struct FileListView: View {
 
     private func line(_ row: Row) -> some View {
         let folder = row.item.kind == .folder
-        let color = model.fill(for: row.item, depth: 0).color
+        let color = model.fill(for: row.item, depth: 0).mark
         return HStack(spacing: 10) {
             Button {
                 withAnimation(.snappy(duration: 0.2)) { _ = fold(row, !model.expanded.contains(row.id)) }

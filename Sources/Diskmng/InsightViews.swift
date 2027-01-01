@@ -239,8 +239,8 @@ struct IconTile: View {
 /// ボリュームの内訳。消せる量が目立つように、使用中は沈んだ色にする
 @MainActor private func capacityParts(_ look: CapacityLook, _ theme: Theme) -> [(name: String, size: Int64, color: Color)] {
     [("使用中", look.other, theme.quiet),
-     ("すぐ消せる", look.easy, Palette.safety(.regenerable)),
-     ("要確認", look.caution, Palette.safety(.caution)),
+     ("すぐ消せる", look.easy, Palette.safetyTone(.regenerable)),
+     ("要確認", look.caution, Palette.safetyTone(.caution)),
      ("空き", look.free, .primary.opacity(0.1))]
 }
 
@@ -407,7 +407,7 @@ struct DeveloperView: View {
             SafetyBadge(level: artifact.verdict.level)
             VStack(alignment: .trailing, spacing: 5) {
                 Text(ByteFormat.string(artifact.size)).bold().monospacedDigit()
-                SizeBar(share: Double(artifact.size) / largest, color: color).frame(width: 110)
+                SizeBar(share: Double(artifact.size) / largest, color: Palette.safetyTone(artifact.verdict.level)).frame(width: 110)
             }
         }
     }

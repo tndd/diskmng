@@ -373,7 +373,7 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 10) {
                         IconTile(symbol: item.kind == .folder ? "folder" : FileKind(name: item.name).symbol,
-                                 color: model.fill(for: item, depth: 0).color, size: 36)
+                                 color: model.fill(for: item, depth: 0).mark, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(Paths.display(item.name)).font(.headline).textSelection(.enabled)
                             Text(ByteFormat.string(item.size)).font(.title3.bold()).monospacedDigit()
