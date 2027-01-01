@@ -6,11 +6,11 @@ extension FileKind {
     var symbol: String {
         switch self {
         case .model: "brain"
-        case .disk: "externaldrive.fill"
-        case .video: "film.fill"
-        case .archive: "archivebox.fill"
-        case .media: "photo.fill"
-        case .other: "doc.fill"
+        case .disk: "externaldrive"
+        case .video: "film"
+        case .archive: "archivebox"
+        case .media: "photo"
+        case .other: "doc"
         }
     }
 

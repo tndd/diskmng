@@ -104,7 +104,7 @@ struct OverviewView: View {
         if let size = model.trashSize, size > 0 {
             Card {
                 HStack(spacing: 12) {
-                    IconTile(symbol: "trash.fill", color: model.theme.mark(3))
+                    IconTile(symbol: "trash", color: .secondary)
                     VStack(alignment: .leading) {
                         Text("ゴミ箱に \(ByteFormat.string(size)) あります").bold()
                         Text("空にするまで、空き容量は増えません").font(.caption).foregroundStyle(.secondary)
@@ -142,7 +142,7 @@ struct OverviewView: View {
                 set: { if $0 { model.picked.insert(candidate.id) } else { model.picked.remove(candidate.id) } })
             ) {
                 HStack(spacing: 10) {
-                    IconTile(symbol: symbol(candidate), color: model.theme.mark(candidate.level == .regenerable ? 1 : 2))
+                    IconTile(symbol: symbol(candidate), color: Palette.safety(candidate.level))
                     VStack(alignment: .leading) {
                         Text(candidate.title)
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -162,11 +162,11 @@ struct OverviewView: View {
 
     private func symbol(_ candidate: Candidate) -> String {
         let path = candidate.paths.first ?? ""
-        if candidate.id == "logs" { return "doc.text.fill" }
-        if candidate.id == "downloads" { return "arrow.down.circle.fill" }
+        if candidate.id == "logs" { return "doc.text" }
+        if candidate.id == "downloads" { return "arrow.down.circle" }
         if path.contains("CoreSimulator") || path.hasSuffix("/avd") { return "iphone" }
-        if path.contains("/Xcode/") { return "hammer.fill" }
-        return candidate.id == "caches" ? "internaldrive.fill" : "shippingbox.fill"
+        if path.contains("/Xcode/") { return "hammer" }
+        return candidate.id == "caches" ? "internaldrive" : "shippingbox"
     }
 
     private var anomalies: some View {
@@ -221,7 +221,7 @@ struct Card<Content: View>: View {
     }
 }
 
-/// 色の付いた角丸の記号
+/// 一覧の先頭に置く記号。台紙を敷かず、色だけを付ける
 struct IconTile: View {
     let symbol: String
     let color: Color
@@ -229,19 +229,18 @@ struct IconTile: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: size / 2, weight: .medium))
-            .foregroundStyle(.white)
+            .font(.system(size: size * 0.62))
+            .foregroundStyle(color)
             .frame(width: size, height: size)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: size / 4, style: .continuous))
             .accessibilityHidden(true)
     }
 }
 
-/// ボリュームの内訳。テーマの色で塗り分ける
+/// ボリュームの内訳。消せる量が目立つように、使用中は沈んだ色にする
 @MainActor private func capacityParts(_ look: CapacityLook, _ theme: Theme) -> [(name: String, size: Int64, color: Color)] {
-    [("使用中", look.other, theme.mark(0)),
-     ("すぐ消せる", look.easy, theme.mark(1)),
-     ("要確認", look.caution, theme.mark(2)),
+    [("使用中", look.other, theme.quiet),
+     ("すぐ消せる", look.easy, Palette.safetyTone(.regenerable)),
+     ("要確認", look.caution, Palette.safetyTone(.caution)),
      ("空き", look.free, .primary.opacity(0.1))]
 }
 
@@ -315,7 +314,7 @@ struct AnomalyRow: View {
 
     var body: some View {
         HStack {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             VStack(alignment: .leading) {
                 Text("\(anomaly.kind.rawValue): \(Paths.display(anomaly.path))").lineLimit(1).truncationMode(.middle)
                 Text(anomaly.evidence).font(.caption).foregroundStyle(.secondary)
@@ -393,11 +392,11 @@ struct DeveloperView: View {
     }
 
     private func row(_ artifact: DeveloperArtifact, largest: Double) -> some View {
-        let color = model.theme.mark(artifact.verdict.level == .regenerable ? 1 : 2)
+        let color = Palette.safety(artifact.verdict.level)
         let name = (artifact.path as NSString).lastPathComponent
         let parent = ((artifact.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
         return HStack(spacing: 12) {
-            IconTile(symbol: "shippingbox.fill", color: color, size: 34)
+            IconTile(symbol: "shippingbox", color: color, size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(parent) / \(name)").fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text("\(Paths.short(artifact.path))・\(ageText(artifact.touched))に更新")
@@ -408,7 +407,7 @@ struct DeveloperView: View {
             SafetyBadge(level: artifact.verdict.level)
             VStack(alignment: .trailing, spacing: 5) {
                 Text(ByteFormat.string(artifact.size)).bold().monospacedDigit()
-                SizeBar(share: Double(artifact.size) / largest, color: color).frame(width: 110)
+                SizeBar(share: Double(artifact.size) / largest, color: Palette.safetyTone(artifact.verdict.level)).frame(width: 110)
             }
         }
     }

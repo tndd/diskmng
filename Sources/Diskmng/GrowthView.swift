@@ -53,7 +53,7 @@ struct GrowthView: View {
     private var processes: some View {
         Card {
             HStack {
-                IconTile(symbol: "pencil.line", color: model.theme.mark(0))
+                IconTile(symbol: "pencil.line", color: model.theme.accent)
                 VStack(alignment: .leading) {
                     Text("今書き込んでいるプロセス").font(.headline)
                     Text("参考の値です。増加量とは一致せず、権限のないプロセスは含みません")
@@ -245,11 +245,11 @@ extension GrowthCategory {
     var symbol: String {
         switch self {
         case .emulator: "iphone"
-        case .build: "hammer.fill"
+        case .build: "hammer"
         case .model: "brain"
-        case .cache: "internaldrive.fill"
-        case .app: "app.fill"
-        case .personal: "person.fill"
+        case .cache: "internaldrive"
+        case .app: "app"
+        case .personal: "person"
         case .other: "ellipsis"
         }
     }

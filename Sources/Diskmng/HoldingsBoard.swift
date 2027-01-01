@@ -155,8 +155,8 @@ struct HoldingsBoard: View {
 
     private func row(_ item: Holding) -> some View {
         HStack(spacing: 12) {
-            IconTile(symbol: item.isFile ? FileKind(name: item.title).symbol : "folder.fill",
-                     color: Palette.branch(model.colorIndex(item.path), theme: model.theme, depth: 0).color, size: 28)
+            IconTile(symbol: item.isFile ? FileKind(name: item.title).symbol : "folder",
+                     color: model.theme.mark(model.colorIndex(item.path)), size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(Paths.short(item.path)).font(.caption).foregroundStyle(.secondary)

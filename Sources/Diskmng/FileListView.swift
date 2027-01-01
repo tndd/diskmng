@@ -81,7 +81,7 @@ struct FileListView: View {
 
     private func line(_ row: Row) -> some View {
         let folder = row.item.kind == .folder
-        let color = model.fill(for: row.item, depth: 0).color
+        let color = model.fill(for: row.item, depth: 0).mark
         return HStack(spacing: 10) {
             Button {
                 withAnimation(.snappy(duration: 0.2)) { _ = fold(row, !model.expanded.contains(row.id)) }
@@ -94,7 +94,7 @@ struct FileListView: View {
             .opacity(row.item.node == nil ? 0 : 1)
             .disabled(row.item.node == nil)
             .accessibilityLabel(model.expanded.contains(row.id) ? "閉じる" : "開く")
-            IconTile(symbol: folder ? "folder.fill" : FileKind(name: row.name).symbol, color: color, size: 24)
+            IconTile(symbol: folder ? "folder" : FileKind(name: row.name).symbol, color: color, size: 24)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).lineLimit(1).truncationMode(.middle)
                 Text(ageText(row.modified)).font(.caption2).foregroundStyle(.secondary)
