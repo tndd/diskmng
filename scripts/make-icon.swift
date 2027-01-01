@@ -12,8 +12,8 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
 func mix(_ hex: Int, _ other: NSColor, _ amount: CGFloat) -> NSColor {
     rgb(hex).blended(withFraction: amount, of: other)!
 }
-let blue = 0x4C8DFF, indigo = 0x6C63E8, teal = 0x8CC8E4
-let green = 0x6BD072, yellow = 0xFBC23C, pink = 0xF0587A
+let blue = 0x3A86FF, indigo = 0x6460E6, teal = 0x7CC4E0
+let green = 0x5FD068, yellow = 0xF9BB2D, pink = 0xF0506A
 
 /// 1024 四方の座標で描く。影だけは座標の拡大縮小が効かないので、scale を掛ける
 struct Artist {
@@ -51,7 +51,7 @@ struct Artist {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// 隣との隙間の幅が内側でも外側でも同じになる扇形。上から光を当てた艶を付ける
+    /// 隣との隙間の幅が内側でも外側でも同じになる扇形。扇形だけに艶と淡い光を付ける
     func slice(_ inner: CGFloat, _ outer: CGFloat, _ start: CGFloat, _ end: CGFloat, _ color: Int) {
         let round: CGFloat = 9, inset: CGFloat = 8 + round
         let low = inner + round, high = outer - round
@@ -63,27 +63,28 @@ struct Artist {
         core.closeSubpath()
         let path = NSBezierPath(cgPath: core.union(core.copy(
             strokingWithWidth: round * 2, lineCap: .round, lineJoin: .round, miterLimit: 1)))
-        shadow(.black.withAlphaComponent(0.5), down: 8, blur: 18) {
+        // 輪の周りだけを、同じ色でほんのり光らせる。台紙全体に光を敷くと、黒がにごる
+        shadow(rgb(color, 0.45), down: 0, blur: 30) {
             rgb(color).setFill()
             path.fill()
         }
-        // 明るさは図全体で1つの光に揃える。扇形ごとに変えると、ばらばらに見える
         NSGraphicsContext.saveGraphicsState()
         path.addClip()
-        NSGradient(colors: [mix(color, .white, 0.16), rgb(color), mix(color, .black, 0.14)])!
-            .draw(in: NSRect(x: 186, y: 186, width: 652, height: 652), angle: -90)
-        // 筒のように、輪の真ん中を少し明るくする
+        // 明るさは図全体で1つの光に揃える。扇形ごとに変えると、ばらばらに見える
+        NSGradient(colors: [mix(color, .white, 0.12), rgb(color), mix(color, .black, 0.12)])!
+            .draw(in: NSRect(x: 186, y: 186, width: 652, height: 652), angle: -70)
+        // 筒のように、輪の真ん中より少し外側を光らせる
         let middle = (inner + outer) / 2
-        for step in 0..<10 {
-            let width = (outer - inner) * (0.62 - CGFloat(step) * 0.055)
+        for step in 0..<12 {
+            let width = (outer - inner) * (0.60 - CGFloat(step) * 0.046)
             let band = NSBezierPath()
-            band.appendArc(withCenter: center, radius: middle + (outer - inner) * 0.12, startAngle: start, endAngle: end)
+            band.appendArc(withCenter: center, radius: middle + (outer - inner) * 0.14, startAngle: start, endAngle: end)
             band.lineWidth = width
-            NSColor.white.withAlphaComponent(0.026).setStroke()
+            NSColor.white.withAlphaComponent(0.015).setStroke()
             band.stroke()
         }
         NSGraphicsContext.restoreGraphicsState()
-        rim(path, 0.75, width: 4)
+        rim(path, 0.55, width: 4)
     }
 
     func icon() {
@@ -92,13 +93,7 @@ struct Artist {
             rgb(0x24272E).setFill()
             shape.fill()
         }
-        NSGradient(starting: rgb(0x454A56), ending: rgb(0x1B1D22))!.draw(in: shape, angle: -90)
-        // 左上からの光。輪の色を濁らせないように、輪の後ろに敷く
-        NSGraphicsContext.saveGraphicsState()
-        shape.addClip()
-        NSGradient(starting: .white.withAlphaComponent(0.30), ending: .white.withAlphaComponent(0))!.draw(
-            fromCenter: NSPoint(x: 330, y: 960), radius: 0, toCenter: NSPoint(x: 330, y: 960), radius: 720, options: [])
-        NSGraphicsContext.restoreGraphicsState()
+        NSGradient(starting: rgb(0x3A3D45), ending: rgb(0x1D1F24))!.draw(in: shape, angle: -90)
 
         slice(112, 212, 0, 150, blue)
         slice(112, 212, 150, 260, teal)
@@ -107,8 +102,6 @@ struct Artist {
         slice(226, 326, 92, 130, indigo)
         slice(226, 326, 152, 220, green)
         slice(226, 326, 262, 312, pink)
-
-        rim(shape, 0.5, width: 5)
     }
 }
 
