@@ -120,4 +120,32 @@ public final class DirNode: @unchecked Sendable {
         guard visit(self) else { return }
         for child in children { child.walk(visit) }
     }
+
+    /// 消した項目を除いた新しい木を返す。走査し直さずに、削除の結果を画面へ反映するために使う。
+    /// 木にない項目は無視する
+    public func pruned(_ removed: [(path: String, size: Int64)]) -> DirNode {
+        let tree = copy()
+        // 対象がディスク全体の時、削除の記録にはデータボリュームの接頭辞がないことがある
+        let prefix = tree.path == Paths.dataVolume ? Paths.dataVolume : ""
+        for item in removed {
+            let path = item.path.hasPrefix(prefix) ? item.path : prefix + item.path
+            let name = (path as NSString).lastPathComponent
+            guard let folder = tree.node(at: (path as NSString).deletingLastPathComponent) else { continue }
+            if let index = folder.children.firstIndex(where: { $0.name == name }) {
+                folder.children.remove(at: index)
+            } else if let index = folder.links.firstIndex(where: { $0.name == name }) {
+                folder.links.remove(at: index)
+                folder.ownFiles = max(0, folder.ownFiles - 1)
+            } else if folder.ownFiles > 0 {
+                var size = item.size
+                if let index = folder.bigFiles.firstIndex(where: { $0.name == name }) {
+                    size = folder.bigFiles.remove(at: index).size
+                }
+                folder.ownSize = max(0, folder.ownSize - size)
+                folder.ownFiles -= 1
+            }
+        }
+        tree.aggregate()
+        return tree
+    }
 }

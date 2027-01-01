@@ -21,7 +21,21 @@ public struct Engine: Sendable {
         Listing.disableMaterialization()
     }
 
-    public func previous(root: String) -> DirNode? { try? store.loadTree(root: root) }
+    /// 前回の結果。その後にこのアプリで消した項目は除く
+    public func previous(root: String) -> DirNode? {
+        guard let tree = try? store.loadTree(root: root) else { return nil }
+        guard let last = try? store.snapshots(root: root).last,
+              let removed = try? store.removals(since: last.time)
+        else { return tree }
+        let gone = removed.filter { item in
+            var st = stat()
+            return lstat(item.path, &st) != 0
+        }
+        return gone.isEmpty ? tree : tree.pruned(gone)
+    }
+
+    /// 最後に走査した時刻
+    public func lastScan(root: String) -> Date? { (try? store.snapshots(root: root))?.last?.time }
 
     /// 呼び出したスレッドで走査する。取り消された場合は nil
     public func refresh(root: String, previous: DirNode?, forceFull: Bool = false,

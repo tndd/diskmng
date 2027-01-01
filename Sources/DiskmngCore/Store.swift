@@ -270,6 +270,13 @@ public final class Store: @unchecked Sendable {
                 [.real(time.timeIntervalSince1970), .text(path), .int(size)])
     }
 
+    /// 削除を取り消した項目の、一番新しい記録を消す
+    public func forgetRemoval(path: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("DELETE FROM removals WHERE rowid=(SELECT MAX(rowid) FROM removals WHERE path=?)", [.text(path)])
+    }
+
     public func removals(since: Date) throws -> [(path: String, size: Int64)] {
         lock.lock()
         defer { lock.unlock() }

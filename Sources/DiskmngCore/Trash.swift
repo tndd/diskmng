@@ -56,8 +56,16 @@ public struct CartItem: Sendable, Identifiable, Hashable {
     }
 }
 
+/// ゴミ箱に入れた項目と、ゴミ箱の中での場所
+public struct TrashedItem: Sendable, Hashable {
+    public var item: CartItem
+    public var location: URL
+}
+
 public struct RemovalResult: Sendable {
     public var removed: [CartItem] = []
+    /// ゴミ箱に入れたもの。取り消しに使う
+    public var trashed: [TrashedItem] = []
     public var failed: [(item: CartItem, reason: String)] = []
     /// 中身が走査した時から変わっていたので止めた項目。確認が取れたら expected を外して削除する
     public var changed: [CartItem] = []
@@ -135,7 +143,9 @@ public struct Trash: Sendable {
                 if permanently {
                     try FileManager.default.removeItem(at: url)
                 } else {
-                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    var location: NSURL?
+                    try FileManager.default.trashItem(at: url, resultingItemURL: &location)
+                    if let location { result.trashed.append(TrashedItem(item: item, location: location as URL)) }
                 }
                 result.removed.append(item)
                 if let label, !stopAgent(label) { result.runningAgents.append(label) }
@@ -148,6 +158,21 @@ public struct Trash: Sendable {
             result.freed = max(0, after - before)
         }
         return result
+    }
+
+    /// ゴミ箱に入れた項目を元の場所へ戻す。戻せなかったものを理由とともに返す
+    public func restore(_ items: [TrashedItem]) -> [(item: TrashedItem, reason: String)] {
+        var failed: [(item: TrashedItem, reason: String)] = []
+        for entry in items {
+            do {
+                // 同じ名前のものが既にあれば失敗する。上書きはしない
+                try FileManager.default.moveItem(at: entry.location, to: URL(fileURLWithPath: entry.item.path))
+                try? store?.forgetRemoval(path: entry.item.path)
+            } catch {
+                failed.append((entry, error.localizedDescription))
+            }
+        }
+        return failed
     }
 
     /// 削除で空く量の見積もり。APFS クローンの共有分は含めない

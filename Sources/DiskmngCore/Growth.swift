@@ -44,6 +44,7 @@ public enum Growth {
     static let surgeThreshold: Int64 = 1_000_000_000
 
     public static func report(tree: DirNode, store: Store, rules: SafetyRules,
+                              trash: TrashBin = TrashBin(),
                               isOrphan: (String) -> Bool = { _ in false }) throws -> GrowthReport {
         let root = tree.path
         var report = GrowthReport()
@@ -76,7 +77,8 @@ public enum Growth {
             return true
         }
 
-        report.items = culprits(tree, deltas: report.deltas).map {
+        // ゴミ箱が増えるのは利用者が捨てたからなので、気になる増え方には挙げない
+        report.items = culprits(tree, deltas: report.deltas).filter { !trash.contains($0.path) }.map {
             GrowthItem(path: $0.path, delta: $0.delta, perDay: Double($0.delta) / days)
         }.sorted { $0.delta > $1.delta }
 
