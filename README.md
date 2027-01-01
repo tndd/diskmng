@@ -34,6 +34,12 @@ macOS 向けのディスク把握・削除ユーティリティ(名前は仮)。
 swift run -c release diskmng-cli scan ~/Library
 ```
 
+安全度が「不明」のままの大きい場所は、次で確認できます(アプリの記録の写しを読むだけで、何も変更しません)。
+
+```bash
+swift run -c release diskmng-cli unknown /System/Volumes/Data ~/Library/Application\ Support/diskmng
+```
+
 ## 注意
 削除は既定でゴミ箱への移動です。安全度の表示は目安なので、内容を確認してから削除してください。
 
