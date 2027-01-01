@@ -13,7 +13,12 @@ public struct TrashBin: Sendable {
     /// 中身の合計。空なら 0、読めない場合は nil
     public func size() -> Int64? {
         guard let names else { return nil }
-        return names.isEmpty ? 0 : AppCatalog.folderSize(path)
+        if names.isEmpty { return 0 }
+        // 起動時にも調べるので、1本のスレッドで静かに読む
+        guard let scanner = DiskScanner(root: path, options: ScanOptions(threads: 1)) else { return nil }
+        let node = DirNode(name: path)
+        scanner.scan(node)
+        return node.size
     }
 
     /// 中身を完全に削除する。消せなかったものの名前を返す。読めない場合は nil

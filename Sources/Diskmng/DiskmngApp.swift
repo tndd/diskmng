@@ -10,15 +10,21 @@ struct DiskmngApp: App {
         Window("diskmng", id: "main") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 900, minHeight: 560)
+                .tint(model.theme.accent)
+                .frame(minWidth: 940, minHeight: 600)
                 .task { await model.start() }
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("フォルダを選んで走査…") { model.chooseFolder() }.keyboardShortcut("o")
-                Button("更新") { model.refresh() }.keyboardShortcut("r").disabled(model.root == nil || model.isScanning)
-                Button("全体を走査し直す") { model.refresh(forceFull: true) }
-                    .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.root == nil || model.isScanning)
+                Button("フォルダを選んでスキャン…") { model.chooseFolder() }.keyboardShortcut("o")
+                Button("スキャン") { model.refresh() }.keyboardShortcut("r").disabled(model.root == nil || model.isBusy)
+                Button("全体をスキャンし直す") { model.refresh(forceFull: true) }
+                    .keyboardShortcut("r", modifiers: [.command, .shift]).disabled(model.root == nil || model.isBusy)
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("削除を取り消す") { Task { await model.undoRemoval() } }
+                    .keyboardShortcut("z")
+                    .disabled(model.isBusy || model.lastRemoval?.trashed.isEmpty != false)
             }
             CommandMenu("表示項目") {
                 ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
@@ -31,6 +37,8 @@ struct DiskmngApp: App {
                     .keyboardShortcut(.delete).disabled(model.selection.isEmpty)
             }
         }
+
+        Settings { SettingsView().environment(model) }
     }
 }
 

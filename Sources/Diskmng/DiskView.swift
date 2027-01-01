@@ -4,7 +4,7 @@ import SwiftUI
 
 struct DiskView: View {
     @Environment(AppModel.self) private var model
-    @State private var inspector = true
+    @AppStorage("inspector") private var inspector = true
     @State private var preview: URL?
 
     var body: some View {
@@ -90,11 +90,11 @@ struct ItemMenu: View {
 
 extension AppModel {
     /// 場所で色分けする時は、フォルダだけに色を付け、ファイルはグレーにする
-    func color(for item: Item, depth: Int) -> Color {
+    func fill(for item: Item, depth: Int) -> Fill {
         if item.kind == .rest { return Palette.rest(depth: depth) }
         switch colorMode {
         case .branch:
-            return item.kind == .folder ? Palette.branch(colorIndex(item.path), depth: depth)
+            return item.kind == .folder ? Palette.branch(colorIndex(item.path), theme: theme, depth: depth)
                 : Palette.rest(depth: depth)
         case .safety: return Palette.safetyFill(verdict(item.path).level, depth: depth)
         case .growth: return Palette.growthFill(report.perDay(item.path), depth: depth)
@@ -183,7 +183,9 @@ struct TreemapView: View {
             let rects = Treemap.layout(shown.map { Double($0.size) }, in: area)
             for (item, rect) in zip(shown, rects) where rect.width > 3 && rect.height > 3 {
                 let asked = model.unfolded.contains(item.id)
-                let automatic = depth == 0 && rect.width > 70 && rect.height > 60
+                // 1つのフォルダが大半を占めていても中が見えるように、広い枠は続けて展開する
+                let automatic = depth == 0 ? rect.width > 70 && rect.height > 60
+                    : depth < 4 && rect.width > 150 && rect.height > 110
                 let open = item.node != nil && fits(rect) && (asked || automatic)
                 result.append(Cell(item: item, rect: rect, depth: depth, open: open))
                 guard open, let node = item.node else { continue }
@@ -191,7 +193,7 @@ struct TreemapView: View {
                 let header: CGFloat = rect.height > 80 ? 36 : 20
                 let inner = CGRect(x: rect.minX + 4, y: rect.minY + header,
                                    width: rect.width - 8, height: rect.height - header - 4)
-                let children = asked ? model.contents(of: node) : Items.children(of: node, listFiles: false)
+                let children = asked ? model.contents(of: node) : model.outline(of: node)
                 place(children, in: inner, depth: depth + 1)
             }
         }
@@ -218,9 +220,12 @@ struct TreemapView: View {
             let cells = cells(in: geometry.size)
             Canvas { context, _ in
                 for cell in cells {
+                    let fill = model.fill(for: cell.item, depth: 0)
+                    // 中身を見せている枠は薄く、中身は濃く塗る
                     context.fill(cellPath(cell.rect, depth: cell.depth),
-                                 with: .color(model.color(for: cell.item, depth: cell.depth)))
-                    drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size), in: cell.rect)
+                                 with: .color(cell.open ? fill.color.opacity(0.16) : fill.color))
+                    drawLabel(context, cell.item.name, ByteFormat.string(cell.item.size),
+                              ink: cell.open ? .primary : fill.ink, in: cell.rect)
                 }
                 // 選択の枠は、中身の上に描く
                 for cell in cells {
@@ -293,7 +298,7 @@ struct SunburstView: View {
             path.addArc(center: center, radius: outer, startAngle: start, endAngle: end, clockwise: false)
             path.addArc(center: center, radius: inner, startAngle: end, endAngle: start, clockwise: true)
             path.closeSubpath()
-            context.fill(path, with: .color(model.color(for: arc.item, depth: arc.depth)))
+            context.fill(path, with: .color(model.fill(for: arc.item, depth: arc.depth).color))
             let selected = model.selection.contains(arc.item.id)
             context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
@@ -309,7 +314,7 @@ struct SunburstView: View {
             guard room >= 4 else { continue }
             var name: String = arc.item.name
             if name.count > room { name = String(name.prefix(room - 1)) + "…" }
-            context.draw(Text(name).font(.caption2).foregroundStyle(Palette.ink),
+            context.draw(Text(name).font(.caption2).foregroundStyle(model.fill(for: arc.item, depth: arc.depth).ink),
                          at: CGPoint(x: center.x + sin(angle) * middle, y: center.y - cos(angle) * middle))
         }
         let focus = arcs.first { $0.item.id == hovered }?.item
@@ -361,11 +366,12 @@ struct InspectorView: View {
     @Binding var preview: URL?
 
     var body: some View {
-        if let path = model.selection.first, let item = model.item(at: path) {
+        // 何も選んでいない時は、表示中のフォルダの情報を出す
+        if let path = model.selection.first ?? model.current?.path, let item = model.item(at: path) {
             let verdict = model.verdict(item.path)
             Form {
                 SwiftUI.Section {
-                    Text(item.name).font(.headline).textSelection(.enabled)
+                    Text(Paths.display(item.name)).font(.headline).textSelection(.enabled)
                     Text(Paths.display(item.path)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 SwiftUI.Section("大きさ") {
@@ -381,7 +387,9 @@ struct InspectorView: View {
                     SwiftUI.Section("持ち主(推定)") { Text(owner).textSelection(.enabled) }
                 }
                 SwiftUI.Section {
-                    Button("回収かごに入れる") { model.add(paths: model.selection.sorted()) }
+                    Button("回収かごに入れる") {
+                        model.add(paths: model.selection.isEmpty ? [item.path] : model.selection.sorted())
+                    }
                         .disabled(item.kind == .rest || verdict.level == .protected)
                     Button("Finder で表示") { model.showInFinder([item.path]) }
                     Button("Quick Look") { preview = URL(fileURLWithPath: item.path) }

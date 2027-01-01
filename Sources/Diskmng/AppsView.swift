@@ -9,6 +9,7 @@ struct AppsView: View {
     @Environment(AppModel.self) private var model
     @State private var page = Page.installed
     @State private var order = Order.size
+    @State private var search = ""
     @State private var apps: [AppInfo] = []
     @State private var dataSizes: [String: Int64] = [:]
     @State private var selected: AppInfo.ID?
@@ -28,6 +29,7 @@ struct AppsView: View {
                 Spacer()
                 if loading { ProgressView().controlSize(.small) }
                 if page == .installed {
+                    TextField("アプリを探す", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 180)
                     Picker("並び順", selection: $order) {
                         ForEach(Order.allCases, id: \.self) { Text($0.rawValue) }
                     }
@@ -59,7 +61,8 @@ struct AppsView: View {
     }
 
     private var sorted: [AppInfo] {
-        switch order {
+        let apps = search.isEmpty ? apps : apps.filter { $0.name.localizedStandardContains(search) }
+        return switch order {
         case .size: apps.sorted { total($0) > total($1) }
         case .used: apps.sorted { ($0.lastUsed ?? .distantPast) < ($1.lastUsed ?? .distantPast) }
         case .name: apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

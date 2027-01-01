@@ -4,12 +4,13 @@ import Observation
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "概要", disk = "ディスク", apps = "アプリ", growth = "増加", developer = "開発者向け"
+    case overview = "概要", disk = "ディスク", files = "大きなファイル", apps = "アプリ", growth = "増加", developer = "開発者向け"
     var id: String { rawValue }
     var symbol: String {
         switch self {
         case .overview: "gauge.with.dots.needle.50percent"
         case .disk: "internaldrive"
+        case .files: "doc.fill"
         case .growth: "chart.line.uptrend.xyaxis"
         case .developer: "hammer"
         case .apps: "square.grid.2x2"
@@ -63,8 +64,36 @@ final class ScannerBox: @unchecked Sendable {
     }
 }
 
+/// 直前の削除。画面下に結果を出し、ゴミ箱に入れた場合は取り消せるようにする
+struct Removal {
+    var count: Int
+    var size: Int64
+    /// 完全に削除した時に、実際に増えた空き容量
+    var freed: Int64?
+    var trashed: [TrashedItem]
+    /// 削除の前後の木。取り消した時に走査せずに戻す
+    var before: DirNode?
+    var after: DirNode?
+}
+
 @MainActor @Observable
 final class AppModel {
+    /// 前回の結果を出した後に、走査するかどうか
+    enum ScanPolicy { case never, ifNeeded, always }
+
+    var theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .standard {
+        didSet { defaults.set(theme.rawValue, forKey: "theme") }
+    }
+    var appearance = Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system {
+        didSet {
+            defaults.set(appearance.rawValue, forKey: "appearance")
+            appearance.apply()
+        }
+    }
+    var scanOnLaunch = UserDefaults.standard.bool(forKey: "scanOnLaunch") {
+        didSet { defaults.set(scanOnLaunch, forKey: "scanOnLaunch") }
+    }
+
     var section: Section = .overview
     var mode: ViewMode = .treemap
     var colorMode: ColorMode = .branch
@@ -81,11 +110,25 @@ final class AppModel {
     /// 図で読んだフォルダの中身。マウスを動かすたびに読み直さないようにする
     @ObservationIgnored private var listed: [String: [Item]] = [:]
 
+    @ObservationIgnored private var outlined: [ObjectIdentifier: [Item]] = [:]
+
     private(set) var isScanning = false
+    /// 前回の結果を読み込んでいる間
+    private(set) var isLoading = false
+    private(set) var lastScan: Date?
+    /// ゴミ箱の中身の大きさ。読めない場合は nil
+    private(set) var trashSize: Int64?
+    private(set) var isEmptyingTrash = false
+    private(set) var lastRemoval: Removal?
     private(set) var progress: ScanProgress?
     private(set) var status = ""
     private(set) var report = GrowthReport()
     private(set) var volume: VolumeInfo?
+
+    /// 概要に出す候補と、選んでいるもの。画面を移っても集め直さず、選択も保つ
+    private(set) var candidates: [Candidate]?
+    var picked = Set<String>()
+    @ObservationIgnored private var candidatesTree: DirNode?
 
     private(set) var cart: [CartItem] = []
     private(set) var reclaimable: Int64?
@@ -122,22 +165,26 @@ final class AppModel {
 
     // MARK: - 走査
 
+    var isBusy: Bool { isScanning || isLoading }
+
+    /// 起動した時は前回の結果を出すだけにして、走査は利用者が始める
     func start() async {
+        appearance.apply()
         guard root == nil, let saved = defaults.string(forKey: "root"),
               FileManager.default.fileExists(atPath: saved) else { return }
-        select(root: saved)
+        select(root: saved, scan: scanOnLaunch ? .always : .never)
     }
 
     func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = "走査"
+        panel.prompt = "スキャン"
         if panel.runModal() == .OK, let url = panel.url { select(root: url.path) }
     }
 
-    func select(root path: String) {
-        guard !isScanning, let engine else {
+    func select(root path: String, scan: ScanPolicy = .ifNeeded) {
+        guard !isBusy, let engine else {
             if engine == nil { message = "記録の保存先を開けません" }
             return
         }
@@ -150,24 +197,40 @@ final class AppModel {
         expanded = []
         unfolded = []
         listed = [:]
+        outlined = [:]
         verdicts = [:]
         cart = []
         report = GrowthReport()
-        isScanning = true
-        status = "前回の結果を読み込んでいます"
+        candidates = nil
+        candidatesTree = nil
+        picked = []
+        lastRemoval = nil
+        lastScan = nil
+        isLoading = true
+        status = ""
         Task {
-            let previous = await Task.detached { engine.previous(root: path) }.value
-            if let previous { show(previous) }
-            isScanning = false
-            refresh()
+            let (previous, time) = await Task.detached {
+                (engine.previous(root: path), engine.lastScan(root: path))
+            }.value
+            if let previous {
+                lastScan = time
+                show(previous)
+            }
+            isLoading = false
+            if scan == .always || scan == .ifNeeded && previous == nil {
+                refresh()
+            } else {
+                await measureTrash()
+                await updateReport()
+            }
         }
     }
 
     func refresh(forceFull: Bool = false) {
-        guard let root, let engine, !isScanning else { return }
+        guard let root, let engine, !isBusy else { return }
         isScanning = true
         progress = nil
-        status = tree == nil ? "走査しています" : "変化を調べています"
+        status = tree == nil ? "スキャンしています" : "変化を調べています"
         box = ScannerBox()
         let box = box
         let previous = tree
@@ -189,18 +252,21 @@ final class AppModel {
                                        onScanner: { box.set($0) })
                 }.value
                 guard let result else {
-                    status = "走査を中止しました"
+                    status = "スキャンを中止しました"
                     return
                 }
+                lastRemoval = nil
+                lastScan = engine.lastScan(root: root)
                 show(result.tree)
                 let seconds = String(format: "%.1f秒", result.duration)
                 switch result.mode {
-                case .full: status = "全体を走査しました(\(seconds))"
+                case .full: status = "全体をスキャンしました(\(seconds))"
                 case .incremental(let count): status = "\(count)か所の変化を反映しました(\(seconds))"
                 }
+                await measureTrash()
                 await updateReport()
             } catch {
-                message = "走査できませんでした: \(error)"
+                message = "スキャンできませんでした: \(error)"
                 status = ""
             }
         }
@@ -208,10 +274,27 @@ final class AppModel {
 
     func cancelScan() { box.cancel() }
 
+    /// 消せる候補を集める。全フォルダを調べるので、画面とは別のスレッドで行う
+    func collectCandidates() async {
+        guard let tree, candidatesTree !== tree else { return }
+        let rules = rules
+        let found = await Task.detached {
+            Cleanup.candidates(tree, rules: rules) { FileManager.default.fileExists(atPath: $0) }
+        }.value
+        guard self.tree === tree else { return }
+        // 選び直した内容は、削除や再スキャンの後も保つ。初めて見つかったものだけ初期値にする
+        let known = Set((candidates ?? []).map(\.id))
+        picked = Set(found.filter {
+            known.contains($0.id) ? picked.contains($0.id) : $0.level == .regenerable
+        }.map(\.id))
+        candidates = found
+        candidatesTree = tree
+    }
+
     private func updateReport() async {
         guard let tree, let store else { return }
         let rules = rules
-        report = await Task.detached {
+        let found = await Task.detached {
             let catalog = AppCatalog()
             let installed = catalog.installedIDs()
             return (try? Growth.report(tree: tree, store: store, rules: rules, isOrphan: { path in
@@ -220,6 +303,8 @@ final class AppModel {
                     && NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) == nil
             })) ?? GrowthReport()
         }.value
+        // 調べている間に別の結果に替わっていたら捨てる
+        if self.tree === tree { report = found }
     }
 
     /// 新しい木に差し替える。表示中の場所は保つ
@@ -227,6 +312,7 @@ final class AppModel {
         var path = current?.path
         tree = newTree
         listed = [:]
+        outlined = [:]
         verdicts = [:]
         volume = VolumeInfo(path: newTree.path)
         assignColors(newTree)
@@ -279,7 +365,7 @@ final class AppModel {
 
     func open(_ node: DirNode, keepSelection: Bool = false) {
         current = node
-        items = Items.children(of: node, listFiles: true)
+        items = contents(of: node)
         if !keepSelection { selection = [] }
     }
 
@@ -288,6 +374,15 @@ final class AppModel {
         if let cached = listed[path] { return cached }
         let found = Items.children(of: node, listFiles: true)
         listed[path] = found
+        return found
+    }
+
+    /// フォルダと大きいファイルだけの中身。ディスクは読まない
+    func outline(of node: DirNode) -> [Item] {
+        let id = ObjectIdentifier(node)
+        if let cached = outlined[id] { return cached }
+        let found = Items.children(of: node, listFiles: false)
+        outlined[id] = found
         return found
     }
 
@@ -385,27 +480,83 @@ final class AppModel {
     }
 
     func remove(_ targets: [CartItem], permanently: Bool) async {
-        let trash = trash
-        let result = await Task.detached { trash.remove(targets, permanently: permanently) }.value
+        let trash = trash, before = tree
+        let (result, after) = await Task.detached {
+            let result = trash.remove(targets, permanently: permanently)
+            // 走査し直さずに、消した分だけを画面に反映する
+            let after = result.removed.isEmpty ? nil : before?.pruned(result.removed.map { ($0.path, $0.size) })
+            return (result, after)
+        }.value
         let removed = Set(result.removed.map(\.path))
         cart.removeAll { removed.contains($0.path) }
         selection.subtract(removed)
         estimate()
+        if !removed.isEmpty {
+            if let after, tree === before { show(after) }
+            lastRemoval = Removal(count: removed.count, size: result.removed.reduce(0) { $0 + $1.size },
+                                  freed: permanently ? result.freed : nil, trashed: result.trashed,
+                                  before: before, after: after)
+        }
 
-        var lines = ["\(result.removed.count)項目を\(permanently ? "削除しました" : "ゴミ箱に入れました")"]
-        if permanently {
-            lines.append("増えた空き容量: \(ByteFormat.string(result.freed))")
-        } else if !result.removed.isEmpty {
-            lines.append("ゴミ箱を空にするまで、空き容量は増えません")
-        }
-        lines += result.failed.prefix(5).map { "\($0.item.path): \($0.reason)" }
+        var lines = result.failed.prefix(5).map { "\($0.item.path): \($0.reason)" }
         lines += result.runningAgents.map { "ジョブ \($0) は停止できませんでした" }
-        if result.changed.isEmpty {
-            message = lines.joined(separator: "\n")
-        } else {
-            changed = (result.changed, permanently)
+        if !lines.isEmpty { message = lines.joined(separator: "\n") }
+        if !result.changed.isEmpty { changed = (result.changed, permanently) }
+        await measureTrash()
+    }
+
+    /// 直前にゴミ箱へ入れたものを、元の場所に戻す
+    func undoRemoval() async {
+        guard let removal = lastRemoval, !removal.trashed.isEmpty, !isBusy else { return }
+        lastRemoval = nil
+        let trash = trash
+        let (failed, restored) = await Task.detached {
+            let failed = trash.restore(removal.trashed)
+            let still = failed.map { (path: $0.item.item.path, size: $0.item.item.size) }
+            return (failed, still.isEmpty ? removal.before : removal.before?.pruned(still))
+        }.value
+        if let restored, tree === removal.after { show(restored) }
+        if !failed.isEmpty {
+            message = "元に戻せなかった項目があります。ゴミ箱に残っています\n"
+                + failed.prefix(5).map { "\($0.item.item.path): \($0.reason)" }.joined(separator: "\n")
         }
-        refresh()
+        await measureTrash()
+    }
+
+    func dismissRemoval() { lastRemoval = nil }
+
+    // MARK: - ゴミ箱
+
+    private func measureTrash() async {
+        trashSize = await Task.detached { TrashBin().size() }.value
+        volume = tree.flatMap { VolumeInfo(path: $0.path) }
+    }
+
+    func emptyTrash() async {
+        guard !isBusy, !isEmptyingTrash else { return }
+        isEmptyingTrash = true
+        defer { isEmptyingTrash = false }
+        // 中身がなくなると取り消せない
+        lastRemoval = nil
+        let before = tree, free = volume?.free ?? 0, bin = TrashBin()
+        let (failed, after) = await Task.detached {
+            let failed = bin.empty()
+            let node = before?.node(at: bin.path) ?? before?.node(at: Paths.dataVolume + bin.path)
+            guard let failed, let node else { return (failed, nil as DirNode?) }
+            let gone = node.children.map { (name: $0.name, size: $0.size) }
+                + node.bigFiles.map { (name: $0.name, size: $0.size) }
+            let base = node.path + "/"
+            return (failed, before?.pruned(gone.filter { !failed.contains($0.name) }.map { (base + $0.name, $0.size) }))
+        }.value
+        if let after, tree === before { show(after) }
+        await measureTrash()
+        if let failed {
+            let freed = ByteFormat.string(max(0, (volume?.free ?? 0) - free))
+            message = failed.isEmpty ? "ゴミ箱を空にしました。空き容量が \(freed) 増えました"
+                : "\(failed.count)項目を消せませんでした: " + failed.prefix(5).joined(separator: "、")
+        } else {
+            message = "ゴミ箱の中を読めません。Finder で空にしてください"
+        }
     }
 
     func removeChanged() async {

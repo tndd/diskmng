@@ -3,49 +3,87 @@ import SwiftUI
 
 struct OverviewView: View {
     @Environment(AppModel.self) private var model
-    /// 全フォルダを調べるので、画面とは別のスレッドで集める
-    @State private var candidates: [Candidate]?
-    @State private var selected = Set<String>()
     @State private var confirmPermanent = false
+    @State private var confirmEmpty = false
 
-    private var chosen: [Candidate] { (candidates ?? []).filter { selected.contains($0.id) } }
+    private var chosen: [Candidate] { (model.candidates ?? []).filter { model.picked.contains($0.id) } }
 
     private func total(_ list: [Candidate]) -> Int64 { list.reduce(0) { $0 + $1.size } }
 
     var body: some View {
-        let list = candidates ?? []
+        let list = model.candidates ?? []
         let regenerable = list.filter { $0.level == .regenerable }
         let caution = list.filter { $0.level != .regenerable }
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if !model.hasFullDiskAccess { AccessNotice() }
-                if candidates == nil {
-                    ProgressView("消せるものを探しています").frame(maxWidth: .infinity)
-                } else {
-                    Text(list.isEmpty ? "大きな候補は見つかりませんでした"
-                         : "\(ByteFormat.string(total(list))) を空けられそうです")
-                        .font(.title.bold())
-                }
-                if let volume = model.volume {
-                    CapacityBar(volume: volume, regenerable: total(regenerable), caution: total(caution))
-                }
-                group("作り直されるもの", "消しても自動で戻る", regenerable)
-                group("確認してから", "失うものがあり得る", caution)
+            VStack(alignment: .leading, spacing: 16) {
+                hero(easy: total(regenerable), caution: total(caution))
+                trashCard
+                group("すぐ消せるもの", "消しても必要な時に自動で作り直されます", regenerable)
+                group("確認してから消すもの", "失うものがあり得ます。中身を見て選んでください", caution)
                 anomalies
+                if !model.hasFullDiskAccess { AccessNotice() }
             }
-            .frame(maxWidth: 780)
+            .frame(maxWidth: 820)
             .padding(24)
             .frame(maxWidth: .infinity)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !chosen.isEmpty { bar }
         }
+        .modifier(EmptyTrashDialog(isPresented: $confirmEmpty))
         .task(id: model.tree.map(ObjectIdentifier.init)) {
-            guard let tree = model.tree else { return }
-            let rules = model.rules
-            let found = await Task.detached { Cleanup.candidates(tree, rules: rules) }.value
-            candidates = found
-            selected = Set(found.filter { $0.level == .regenerable }.map(\.id))
+            await model.collectCandidates()
+        }
+    }
+
+    private func hero(easy: Int64, caution: Int64) -> some View {
+        Card {
+            HStack(spacing: 28) {
+                if let volume = model.volume {
+                    CapacityRing(volume: volume, easy: easy, caution: caution)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    if model.candidates == nil {
+                        ProgressView("消せるものを集計しています").controlSize(.small)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(easy > 0 ? "\(ByteFormat.string(easy)) をすぐに空けられます"
+                                 : "すぐ消せる大きなものはありません")
+                                .font(.title.bold())
+                            if caution > 0 {
+                                Text("中身を確認すれば、さらに \(ByteFormat.string(caution))")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let volume = model.volume {
+                        CapacityLegend(volume: volume, easy: easy, caution: caution, ready: model.candidates != nil)
+                    }
+                    if let count = model.tree?.unreadableCount, count > 0 {
+                        Text("権限がなく測れなかったフォルダが \(count.formatted()) か所あります")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+        }
+    }
+
+    @ViewBuilder private var trashCard: some View {
+        if let size = model.trashSize, size > 0 {
+            Card {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "trash.fill", color: model.theme.mark(3))
+                    VStack(alignment: .leading) {
+                        Text("ゴミ箱に \(ByteFormat.string(size)) あります").bold()
+                        Text("空にするまで、空き容量は増えません").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("中を見る") { NSWorkspace.shared.open(URL(fileURLWithPath: TrashBin().path)) }
+                    Button("空にする…") { confirmEmpty = true }.disabled(model.isBusy || model.isEmptyingTrash)
+                }
+            }
         }
     }
 
@@ -70,16 +108,19 @@ struct OverviewView: View {
         let detail = candidate.paths.count > 1 ? "\(candidate.detail)・\(candidate.paths.count)か所" : candidate.detail
         return HStack(spacing: 12) {
             Toggle(isOn: Binding(
-                get: { selected.contains(candidate.id) },
-                set: { if $0 { selected.insert(candidate.id) } else { selected.remove(candidate.id) } })
+                get: { model.picked.contains(candidate.id) },
+                set: { if $0 { model.picked.insert(candidate.id) } else { model.picked.remove(candidate.id) } })
             ) {
-                VStack(alignment: .leading) {
-                    Text(candidate.title)
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 10) {
+                    IconTile(symbol: symbol(candidate), color: model.theme.mark(candidate.level == .regenerable ? 1 : 2))
+                    VStack(alignment: .leading) {
+                        Text(candidate.title)
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
                 }
+                .padding(.leading, 4)
             }
             Spacer()
-            SafetyBadge(level: candidate.level)
             Text(ByteFormat.string(candidate.size)).bold().monospacedDigit().frame(width: 80, alignment: .trailing)
             Button("場所を見る", systemImage: "arrow.right.circle") {
                 if let path = candidate.paths.first { model.reveal(path: path) }
@@ -89,12 +130,21 @@ struct OverviewView: View {
         .contextMenu { ItemMenu(paths: candidate.paths) }
     }
 
+    private func symbol(_ candidate: Candidate) -> String {
+        let path = candidate.paths.first ?? ""
+        if candidate.id == "logs" { return "doc.text.fill" }
+        if candidate.id == "downloads" { return "arrow.down.circle.fill" }
+        if path.contains("CoreSimulator") || path.hasSuffix("/avd") { return "iphone" }
+        if path.contains("/Xcode/") { return "hammer.fill" }
+        return candidate.id == "caches" ? "internaldrive.fill" : "shippingbox.fill"
+    }
+
     private var anomalies: some View {
         Card {
             Text("気になる増え方").bold()
             if model.report.anomalies.isEmpty {
                 Text(model.report.interval == nil
-                     ? "比較できる記録がまだありません。1時間以上あけて開くと表示されます。"
+                     ? "比較できる記録がまだありません。1時間以上あけてスキャンすると表示されます。"
                      : "異常な増え方は見つかりませんでした。")
                 .foregroundStyle(.secondary)
             }
@@ -109,7 +159,7 @@ struct OverviewView: View {
         ActionBar {
             Text("\(chosen.count)件を選択中 / \(ByteFormat.string(total(chosen)))").font(.headline)
             Spacer()
-            Button("完全に削除…", role: .destructive) { confirmPermanent = true }
+            PermanentMenu { confirmPermanent = true }
             Button("ゴミ箱に入れる") { remove(permanently: false) }.buttonStyle(.borderedProminent)
         }
         .disabled(model.isScanning)
@@ -128,52 +178,99 @@ struct OverviewView: View {
 }
 
 struct Card<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
     @ViewBuilder var content: Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         VStack(alignment: .leading, spacing: 8) { content }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(scheme == .dark ? Color.white.opacity(0.06) : .white, in: shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.08)) }
     }
 }
 
-/// ボリュームの内訳
-struct CapacityBar: View {
+/// 色の付いた角丸の記号
+struct IconTile: View {
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: 28, height: 28)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// ボリュームの内訳。テーマの色で塗り分ける
+@MainActor private func capacityParts(
+    _ volume: VolumeInfo, _ easy: Int64, _ caution: Int64, _ theme: Theme
+) -> [(name: String, size: Int64, color: Color)] {
+    [("使用中", max(0, volume.used - easy - caution), theme.mark(0)),
+     ("すぐ消せる", easy, theme.mark(1)),
+     ("要確認", caution, theme.mark(2)),
+     ("空き", volume.free, .primary.opacity(0.1))]
+}
+
+struct CapacityRing: View {
+    @Environment(AppModel.self) private var model
     let volume: VolumeInfo
-    let regenerable: Int64
+    let easy: Int64
     let caution: Int64
 
     var body: some View {
-        let parts: [(String, Int64, Color)] = [
-            ("使用中", max(0, volume.used - regenerable - caution), .gray),
-            ("消しやすい", regenerable, .green),
-            ("要確認", caution, .orange),
-            ("空き", volume.free, Color.gray.opacity(0.2)),
-        ]
-        VStack(alignment: .leading, spacing: 6) {
-            GeometryReader { geometry in
-                HStack(spacing: 0) {
-                    ForEach(parts, id: \.0) { part in
-                        part.2.frame(width: geometry.size.width * Double(part.1) / Double(max(1, volume.total)))
-                    }
-                }
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2), width: CGFloat = 20
+            let radius = min(size.width, size.height) / 2 - width / 2
+            var start = -90.0
+            for part in capacityParts(volume, easy, caution, model.theme) where part.size > 0 {
+                let sweep = Double(part.size) / Double(max(1, volume.total)) * 360
+                var path = Path()
+                // 隣との間に少し隙間を空ける
+                path.addArc(center: center, radius: radius, startAngle: .degrees(start + 1),
+                            endAngle: .degrees(start + max(1.5, sweep - 1)), clockwise: false)
+                context.stroke(path, with: .color(part.color), lineWidth: width)
+                start += sweep
             }
-            .frame(height: 14)
-            .clipShape(Capsule())
-            HStack(spacing: 16) {
-                ForEach(parts, id: \.0) { part in
-                    HStack(spacing: 4) {
-                        Circle().fill(part.2).frame(width: 8, height: 8)
-                        Text("\(part.0) \(ByteFormat.string(part.1))")
-                    }
-                }
-                Spacer()
-                Text("全体 \(ByteFormat.string(volume.total))")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
+        .frame(width: 156, height: 156)
+        .overlay {
+            VStack(spacing: 0) {
+                Text("空き").font(.caption).foregroundStyle(.secondary)
+                Text(ByteFormat.string(volume.free)).font(.title3.bold()).monospacedDigit()
+                Text("/ \(ByteFormat.string(volume.total))").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct CapacityLegend: View {
+    @Environment(AppModel.self) private var model
+    let volume: VolumeInfo
+    let easy: Int64
+    let caution: Int64
+    /// 候補を集め終わるまでは、0 と見間違えないように伏せる
+    let ready: Bool
+
+    var body: some View {
+        HStack(spacing: 18) {
+            ForEach(capacityParts(volume, easy, caution, model.theme), id: \.name) { part in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Circle().fill(part.color).frame(width: 8, height: 8)
+                        Text(part.name).foregroundStyle(.secondary)
+                    }
+                    Text(ready || part.name == "空き" ? ByteFormat.string(part.size) : "—").fontWeight(.medium).monospacedDigit()
+                }
+            }
+        }
+        .font(.callout)
+        .fixedSize()
         .accessibilityElement(children: .combine)
     }
 }
