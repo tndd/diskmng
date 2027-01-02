@@ -42,6 +42,9 @@ struct DiskView: View {
             node = n.parent
         }
         return HStack(spacing: 10) {
+            Button("戻る", systemImage: "chevron.left") { withAnimation(soft()) { model.goBack() } }
+                .labelStyle(.iconOnly).buttonStyle(PillStyle())
+                .disabled(!model.canGoBack).help("戻る (⌘[)")
             PillPicker(selection: $model.mode, options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")])
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
@@ -56,15 +59,13 @@ struct DiskView: View {
             if model.mode == .treemap {
                 if !model.unfolded.isEmpty { Button("展開を閉じる") { model.unfolded = [] } }
             }
-            if model.mode != .list {
-                Menu("色: \(model.colorMode.rawValue)") {
-                    Picker("色分け", selection: $model.colorMode) {
-                        ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.inline)
+            Menu("色: \(model.colorMode.rawValue)") {
+                Picker("色分け", selection: $model.colorMode) {
+                    ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
                 }
-                .menuStyle(.borderlessButton).fixedSize()
+                .pickerStyle(.inline)
             }
+            .menuStyle(.borderlessButton).fixedSize()
             Text(ByteFormat.string(model.current?.size ?? 0)).monospacedDigit().bold()
             Button("情報", systemImage: "sidebar.trailing") { model.showsInspector.toggle() }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).help("右の情報を出すか隠す")
