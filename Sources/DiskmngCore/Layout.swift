@@ -54,6 +54,26 @@ public enum Items {
         result += files
         return result.sorted { $0.size > $1.size }
     }
+
+    /// まとめた行の ID に付ける印。ファイル名には使えない文字なので、本物のパスと重ならない
+    private static let mark = "/\u{0}"
+
+    /// 大きい順に limit 個までにし、残りを1行にまとめる
+    public static func limited(_ items: [Item], in folder: String, to limit: Int) -> [Item] {
+        guard items.count > limit else { return items }
+        let rest = items.dropFirst(limit), base = folder.hasSuffix("/") ? String(folder.dropLast()) : folder
+        return items.prefix(limit) + [Item(id: base + mark + "more", path: folder,
+                                           name: "ほか \(rest.count.formatted())項目",
+                                           size: rest.reduce(0) { $0 + $1.size }, modified: 0, kind: .rest)]
+    }
+
+    /// まとめた行の ID なら、そのフォルダのパス。この ID をディスクのパスとして使うと、
+    /// 印の所で切れて親のフォルダを指してしまう
+    public static func summarized(by id: String) -> String? {
+        guard let range = id.range(of: mark, options: .literal) else { return nil }
+        let folder = String(id[..<range.lowerBound])
+        return folder.isEmpty ? "/" : folder
+    }
 }
 
 public enum Treemap {

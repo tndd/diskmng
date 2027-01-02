@@ -47,7 +47,8 @@ public struct CartItem: Sendable, Identifiable, Hashable {
 
     public init?(path: String, size: Int64, expected: Contents? = nil) {
         var st = stat()
-        guard lstat(path, &st) == 0 else { return nil }
+        // NUL を含むパスは途中で切れ、別の場所を指す
+        guard !path.utf8.contains(0), lstat(path, &st) == 0 else { return nil }
         self.path = path
         self.size = size
         self.inode = st.st_ino

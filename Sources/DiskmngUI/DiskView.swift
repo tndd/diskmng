@@ -26,7 +26,7 @@ struct DiskView: View {
             }
         }
         .onKeyPress(.space) {
-            guard let path = model.selection.first else { return .ignored }
+            guard let path = model.selection.first.flatMap({ model.item(at: $0) })?.path else { return .ignored }
             preview = URL(fileURLWithPath: path)
             return .handled
         }
@@ -469,6 +469,7 @@ struct SunburstView: View {
     }
 
     var body: some View {
+        let folder = model.current?.path
         let arcs = model.current.map { Sunburst.layout($0, depth: Self.depth) } ?? []
         GeometryReader { geometry in
             let key = Key(tree: model.tree.map(ObjectIdentifier.init), folder: model.current?.path ?? "")
@@ -493,8 +494,12 @@ struct SunburstView: View {
                     hovered = hit(point, arcs: arcs, size: geometry.size)?.item.id
                 }
             }
-            .onTapGesture(count: 2) { if let hovered { model.activate(hovered) } }
+            .onTapGesture(count: 2) { point in
+                if let arc = hit(point, arcs: arcs, size: geometry.size) { model.activate(arc.item.id) }
+            }
             .simultaneousGesture(SpatialTapGesture().onEnded { value in
+                // ダブルクリックで移った後にも動く。前の図の扇形を選び直さない
+                guard model.current?.path == folder else { return }
                 if let arc = hit(value.location, arcs: arcs, size: geometry.size) {
                     if NSEvent.modifierFlags.contains(.command) { return model.toggleSelection(arc.item.id) }
                     model.selection = [arc.item.id]
@@ -518,6 +523,7 @@ struct SunburstView: View {
             }
             .modifier(DiagramKeys(items: arcs.map { ($0.item.id, $0.depth) }))
         }
+        .probed("sunburst")
         .accessibilityLabel("サンバースト図")
     }
 }

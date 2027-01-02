@@ -45,3 +45,33 @@ import Testing
     #expect(Place.linked(["/Users", "/Users", "/Users/x"], from: "/") == ["/Users"])
     #expect(Place.linked(["/Library"], from: "/Users") == [])
 }
+
+@Test func historyIgnoresColumnsInDiagrams() {
+    var history = PlaceHistory()
+    let top = Place(folder: "/a"), opened = Place(folder: "/b", columns: ["/b/c"]), now = Place(folder: "/b")
+    history.leave(top, for: now)
+    history.leave(opened, for: now)
+    #expect(history.canGoBack(from: now, ignoringColumns: false))
+    #expect(history.back(from: now, ignoringColumns: true, exists: { _ in true }) == top)
+    history.leave(opened, for: now)
+    #expect(!history.canGoBack(from: now, ignoringColumns: true))
+}
+
+@Test func historyForgetsRemovedFolders() {
+    var history = PlaceHistory()
+    history.leave(Place(folder: "/gone"), for: Place(folder: "/a"))
+    history.leave(Place(folder: "/a", columns: ["/a/b", "/a/b/gone"]), for: Place(folder: "/a"))
+    history.prune { !$0.hasSuffix("gone") }
+    #expect(history.past == [Place(folder: "/a", columns: ["/a/b"])])
+}
+
+@Test func overflowingItemsAreSummarized() {
+    let items = (0..<5).map { Item(id: "/f/\($0)", path: "/f/\($0)", name: "\($0)", size: Int64(10 - $0),
+                                   modified: 0, kind: .file) }
+    #expect(Items.limited(items, in: "/f", to: 5).count == 5)
+    let limited = Items.limited(items, in: "/f", to: 3)
+    #expect(limited.count == 4 && limited.last?.kind == .rest && limited.last?.size == 13)
+    #expect(Items.summarized(by: limited.last?.id ?? "") == "/f")
+    #expect(Items.summarized(by: "/f/1") == nil)
+    #expect(Items.limited(items, in: "/", to: 3).last.flatMap { Items.summarized(by: $0.id) } == "/")
+}
