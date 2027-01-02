@@ -8,6 +8,10 @@ import SwiftUI
         // 前面でなくても、矢印キーとフォーカスの枠が本番と同じになるように
         override var isKeyWindow: Bool { true }
         override var canBecomeKey: Bool { true }
+        // 受け手のないキー(フォーカスを外して押すテスト)で、実行する人の Mac に警告音を鳴らさない
+        override func noResponder(for eventSelector: Selector) {
+            if eventSelector != #selector(keyDown(with:)) { super.noResponder(for: eventSelector) }
+        }
     }
 
     let probe = ViewProbe()
