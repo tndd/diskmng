@@ -192,6 +192,8 @@ struct RoundCheckStyle: ToggleStyle {
 struct PillPicker<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [(value: Value, title: String)]
+    /// 選んでいる項目を強調色で塗る
+    var accented = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -200,9 +202,10 @@ struct PillPicker<Value: Hashable>: View {
                 Button { withAnimation(.snappy(duration: 0.2)) { selection = option.value } } label: {
                     Text(option.title)
                         .fontWeight(on ? .semibold : .regular)
-                        .foregroundStyle(on ? .primary : .secondary)
+                        .foregroundStyle(on ? accented ? AnyShapeStyle(.white) : AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         .padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(on ? AnyShapeStyle(.primary.opacity(0.12)) : AnyShapeStyle(.clear), in: Capsule())
+                        .background(on ? accented ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.12)) : AnyShapeStyle(.clear),
+                                    in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)

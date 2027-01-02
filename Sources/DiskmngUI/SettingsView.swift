@@ -40,15 +40,15 @@ struct SettingsView: View {
             HeaderRow(section: .settings) {}
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    startupCard(model: $model).rises(0)
-                    scanTargetCard.rises(1)
+                    startupCard.rises(0)
+                    screensCard(model: $model).rises(1)
                     themeCard(model: $model).rises(2)
                     if !model.hasFullDiskAccess { AccessNotice().rises(3) }
                     Text("diskmng \(appVersion)")
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 820)
+                .frame(maxWidth: 600)
                 .padding(.horizontal, 24)
                 .padding(.top, 4)
                 .padding(.bottom, 28)
@@ -60,13 +60,33 @@ struct SettingsView: View {
 
     // MARK: - 起動
 
-    private func startupCard(model: Bindable<AppModel>) -> some View {
+    private var startupCard: some View {
         Card {
-            Text("起動時に開く画面").bold()
-            PillPicker(selection: model.startSection,
-                       options: StartSection.allCases.map { ($0, $0.title) })
+            Text("起動").bold()
+            row("開く画面") {
+                Dropdown(title: model.startSection.title) { close in
+                    ForEach(StartSection.allCases) { option in
+                        ChoiceRow(title: option.title, chosen: model.startSection == option) {
+                            model.startSection = option
+                            close()
+                        }
+                    }
+                }
+            }
             Divider()
-            toggleRow("起動時に自動でスキャンする", isOn: model.scanOnLaunch)
+            row("スキャン先") {
+                Dropdown(title: targetTitle) { close in
+                    ForEach(DefaultScanTarget.allCases) { option in
+                        ChoiceRow(title: option.title, detail: detail(option),
+                                  chosen: model.defaultScanTarget == option) {
+                            close()
+                            choose(option)
+                        }
+                    }
+                }
+            }
+            Divider()
+            toggleRow("起動時に自動でスキャンする", isOn: Bindable(model).scanOnLaunch)
             Divider()
             toggleRow("閉じている間も、1時間ごとに使用量を記録する",
                       isOn: Binding(get: { records }, set: { setRecords($0) }))
@@ -76,10 +96,16 @@ struct SettingsView: View {
         }
     }
 
-    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
         HStack {
             Text(title)
-            Spacer(minLength: 0)
+            Spacer(minLength: 12)
+            control()
+        }
+    }
+
+    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        row(title) {
             Toggle(title, isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -87,42 +113,20 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - スキャン先
-
-    /// 右上の「調べる場所」の一覧と同じ行で選ぶ
-    private var scanTargetCard: some View {
-        Card {
-            Text("デフォルトのスキャン先").bold()
-            VStack(spacing: 2) {
-                ForEach(DefaultScanTarget.allCases) { option in
-                    HStack(spacing: 8) {
-                        PlaceRow(symbol: symbol(option), title: option.title, detail: detail(option),
-                                 used: option == .dataVolume
-                                     ? volume.map { Double($0.used) / Double(max(1, $0.total)) } : nil,
-                                 chosen: model.defaultScanTarget == option) {
-                            if option == .custom && model.customScanRoot == nil {
-                                chooseCustomRoot()
-                            } else {
-                                withAnimation(soft(0.2)) { model.defaultScanTarget = option }
-                            }
-                        }
-                        if option == .custom && model.customScanRoot != nil {
-                            Button("変更…") { chooseCustomRoot() }
-                        }
-                    }
-                }
-            }
-            // 行の内側の余白の分だけ広げて、記号を見出しの左端に揃える
-            .padding(.horizontal, -8)
+    /// 指定したフォルダを選んでいる時は、そのフォルダ名を出す
+    private var targetTitle: String {
+        if model.defaultScanTarget == .custom, let root = model.customScanRoot {
+            return (root as NSString).lastPathComponent
         }
+        return model.defaultScanTarget.title
     }
 
-    private func symbol(_ option: DefaultScanTarget) -> String {
-        switch option {
-        case .last: "clock.arrow.circlepath"
-        case .dataVolume: "internaldrive"
-        case .home: "house"
-        case .custom: "folder"
+    /// 指定したフォルダは、まだ決めていないか、選び直した時に場所を聞く
+    private func choose(_ option: DefaultScanTarget) {
+        if option == .custom && (model.customScanRoot == nil || model.defaultScanTarget == .custom) {
+            chooseCustomRoot()
+        } else {
+            model.defaultScanTarget = option
         }
     }
 
@@ -141,12 +145,50 @@ struct SettingsView: View {
         }
     }
 
+    // MARK: - 画面ごとの表示
+
+    private func screensCard(model: Bindable<AppModel>) -> some View {
+        Card {
+            Text("画面ごとの表示").bold()
+            screenRow(.disk) {
+                PillPicker(selection: model.defaultMode,
+                           options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")], accented: true)
+            }
+            Divider()
+            screenRow(.files) {
+                PillPicker(selection: model.defaultFileOrder,
+                           options: FileFilter.Order.allCases.map { ($0, $0.rawValue) }, accented: true)
+            }
+            Divider()
+            screenRow(.apps) {
+                PillPicker(selection: model.defaultAppOrder,
+                           options: AppsView.Order.allCases.map { ($0, $0.rawValue) }, accented: true)
+            }
+            Divider()
+            screenRow(.growth) {
+                PillPicker(selection: model.defaultGrowthSpan,
+                           options: GrowthSpan.allCases.map { ($0, $0.rawValue) }, accented: true)
+            }
+        }
+    }
+
+    /// 左の柱と同じ記号を添える
+    private func screenRow(_ section: Section, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: 10) {
+            SectionGlyph(section: section, size: 20)
+            Text(section.short)
+            Spacer(minLength: 12)
+            control()
+        }
+    }
+
     // MARK: - テーマ
 
     private func themeCard(model: Bindable<AppModel>) -> some View {
         Card {
             Text("外観").bold()
-            PillPicker(selection: model.appearance, options: Appearance.allCases.map { ($0, $0.rawValue) })
+            PillPicker(selection: model.appearance, options: Appearance.allCases.map { ($0, $0.rawValue) },
+                       accented: true)
             Divider()
             Text("配色").bold()
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -189,5 +231,60 @@ private struct ThemeSwatch: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 今の値を強調色で見せ、押すと選択肢を開く
+private struct Dropdown<Options: View>: View {
+    @State private var open = false
+    let title: String
+    @ViewBuilder let options: (_ close: @escaping () -> Void) -> Options
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 6) {
+                Text(title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(.tint.opacity(0.14), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) { options { open = false } }
+                .padding(6)
+                .frame(width: 240)
+        }
+    }
+}
+
+private struct ChoiceRow: View {
+    @State private var hovering = false
+    let title: String
+    var detail: String?
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).fontWeight(chosen ? .semibold : .regular)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.primary.opacity(hovering ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
