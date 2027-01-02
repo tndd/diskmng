@@ -38,12 +38,19 @@ struct DiskmngApp: App {
         // 上端の行は画面ごとに描く(HeaderRow)
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(replacing: .appSettings) { SettingsCommand().environment(model) }
             CommandGroup(replacing: .newItem) { ScanCommands().environment(model) }
             CommandGroup(after: .undoRedo) { RemovalCommands().environment(model) }
             CommandMenu("表示項目") { ViewCommands().environment(model) }
         }
+    }
+}
 
-        Settings { SettingsView().environment(model) }
+private struct SettingsCommand: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button("設定…") { model.section = .settings }.keyboardShortcut(",")
     }
 }
 
@@ -90,7 +97,7 @@ private struct ViewCommands: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ForEach(Array(Section.allCases.enumerated()), id: \.element) { index, section in
+        ForEach(Array(Section.allCases.filter { $0 != .settings }.enumerated()), id: \.element) { index, section in
             Button(section.rawValue) { model.section = section }
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
         }

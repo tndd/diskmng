@@ -43,10 +43,34 @@ extension AppModel {
     /// 起動した時は前回の結果を出すだけにして、走査は利用者が始める
     func start() async {
         appearance.apply()
+        section = initialSection()
         defer { hasStarted = true }
-        guard root == nil, let saved = defaults.string(forKey: "root"),
-              FileManager.default.fileExists(atPath: saved) else { return }
-        select(root: saved, scan: scanOnLaunch ? .always : .never)
+        guard root == nil, let target = initialRoot(),
+              FileManager.default.fileExists(atPath: target) else { return }
+        select(root: target, scan: scanOnLaunch ? .always : .never)
+    }
+
+    private func initialSection() -> Section {
+        switch startSection {
+        case .overview: .overview
+        case .disk: .disk
+        case .files: .files
+        case .apps: .apps
+        case .growth: .growth
+        case .last:
+            defaults.string(forKey: "lastSection")
+                .flatMap(Section.init(rawValue:))
+                .flatMap { $0 == .settings ? nil : $0 } ?? .overview
+        }
+    }
+
+    private func initialRoot() -> String? {
+        switch defaultScanTarget {
+        case .last: defaults.string(forKey: "root")
+        case .dataVolume: Paths.dataVolume
+        case .home: NSHomeDirectory()
+        case .custom: customScanRoot ?? defaults.string(forKey: "root")
+        }
     }
 
     func chooseFolder() {

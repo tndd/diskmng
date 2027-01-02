@@ -134,6 +134,18 @@ struct SectionGlyph: View {
         case .growth:
             path.addPath(box(3, 12, 3, 5, 1.3))
             path.addPath(box(8.5, 8, 3, 9, 1.3))
+        case .settings:
+            // 上の段の左右の線
+            path.move(to: CGPoint(x: 3, y: 6.5))
+            path.addLine(to: CGPoint(x: 5.1, y: 6.5))
+            path.move(to: CGPoint(x: 9.9, y: 6.5))
+            path.addLine(to: CGPoint(x: 17, y: 6.5))
+            // 下の段の左右の線と丸
+            path.move(to: CGPoint(x: 3, y: 13.5))
+            path.addLine(to: CGPoint(x: 10.6, y: 13.5))
+            path.move(to: CGPoint(x: 15.4, y: 13.5))
+            path.addLine(to: CGPoint(x: 17, y: 13.5))
+            path.addEllipse(in: CGRect(x: 10.6, y: 11.1, width: 4.8, height: 4.8))
         }
         return path
     }
@@ -152,6 +164,7 @@ struct SectionGlyph: View {
         case .files: box(7.5, 10, 5, 4.5, 1)
         case .apps: Path(ellipseIn: CGRect(x: 11.5, y: 3, width: 5.5, height: 5.5))
         case .growth: box(14, 3, 3, 14, 1.3)
+        case .settings: Path(ellipseIn: CGRect(x: 5.1, y: 4.1, width: 4.8, height: 4.8))
         }
     }
 }
