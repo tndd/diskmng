@@ -35,7 +35,7 @@ extension ScreenTests {
         let screen = try await Offscreen(RootView(), model: model, width: 1100, height: 720)
         defer { screen.close() }
         for (name, section) in [("overview", Section.overview), ("files", .files), ("apps", .apps),
-                                ("growth", .growth)] {
+                                ("growth", .growth), ("settings", .settings)] {
             model.section = section
             try await screen.settle()
             try await Task.sleep(for: .seconds(1))

@@ -247,7 +247,7 @@ struct PlacePanel: View {
     }
 }
 
-private struct PlaceRow: View {
+struct PlaceRow: View {
     @State private var hovering = false
     let symbol: String
     let title: String
