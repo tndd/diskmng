@@ -95,7 +95,8 @@ import SwiftUI
     }
 
     /// 名前を付けた枠の真ん中(offset だけずらした所)を押す。count が 2 ならダブルクリック
-    func click(_ name: String, count: Int = 1, offset: CGSize = .zero) async throws {
+    func click(_ name: String, count: Int = 1, offset: CGSize = .zero,
+               modifiers: NSEvent.ModifierFlags = []) async throws {
         let frame = try frame(name)
         let point = NSPoint(x: frame.midX + offset.width, y: host.bounds.height - frame.midY - offset.height)
         guard host.bounds.contains(point), let target = host.hitTest(point) else {
@@ -106,12 +107,53 @@ import SwiftUI
             if number > 1 { try await Task.sleep(for: .milliseconds(120)) }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guard let event = NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [],
+                    with: type, location: point, modifierFlags: modifiers,
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: number, clickCount: number, pressure: 1) else { continue }
                 if type == .leftMouseDown { target.mouseDown(with: event) } else { target.mouseUp(with: event) }
             }
         }
+        try await settle()
+    }
+
+    func contextMenu(_ name: String, at start: CGPoint) throws -> NSMenu {
+        let frame = try frame(name)
+        let point = NSPoint(x: frame.minX + start.x, y: host.bounds.height - frame.minY - start.y)
+        guard let target = host.hitTest(point),
+              let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil,
+                                             eventNumber: 1, clickCount: 1, pressure: 1),
+              let menu = target.menu(for: event) else { throw Failure(description: "メニューがありません") }
+        menu.update()
+        return menu
+    }
+
+    /// 枠の左上から測った点をつかみ、縦と横に by だけ動かして離す。動かすたびに moved を呼ぶ
+    func drag(_ name: String, from start: CGPoint, by offset: CGSize, steps: Int = 5,
+              moved: () throws -> Void = {}) async throws {
+        let frame = try frame(name)
+        let from = NSPoint(x: frame.minX + start.x, y: host.bounds.height - frame.minY - start.y)
+        guard let target = host.hitTest(from) else { throw Failure(description: "\(name) をつかめません") }
+        func send(_ type: NSEvent.EventType, _ share: CGFloat) {
+            let point = NSPoint(x: from.x + offset.width * share, y: from.y - offset.height * share)
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            else { return }
+            switch type {
+            case .leftMouseDown: target.mouseDown(with: event)
+            case .leftMouseUp: target.mouseUp(with: event)
+            default: target.mouseDragged(with: event)
+            }
+        }
+        send(.leftMouseDown, 0)
+        for step in 1...steps {
+            try await Task.sleep(for: .milliseconds(30))
+            try moved()
+            send(.leftMouseDragged, CGFloat(step) / CGFloat(steps))
+        }
+        send(.leftMouseUp, 1)
         try await settle()
     }
 
@@ -137,6 +179,12 @@ import SwiftUI
             characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
             keyCode: key.rawValue) else { throw Failure(description: "キーを作れません") }
         return event
+    }
+
+    /// 検索欄などへキー入力が移った後のように、どこにもフォーカスがない状態にする
+    func dropFocus() async throws {
+        window.makeFirstResponder(nil)
+        try await settle()
     }
 
     func press(_ key: Key) async throws {

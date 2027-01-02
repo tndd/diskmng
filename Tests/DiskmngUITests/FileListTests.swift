@@ -11,11 +11,11 @@ import Testing
     private let third = Sample.path("Developer", "Movies")
     private let fourth = Sample.path("Developer", "Movies", "Developer")
 
-    private func disk() async throws -> (AppModel, Offscreen) {
+    private func disk(height: CGFloat = 600) async throws -> (AppModel, Offscreen) {
         let model = Sample.model()
         model.section = .disk
         model.mode = .list
-        let screen = try await Offscreen(DiskView(), model: model, width: 940, height: 600)
+        let screen = try await Offscreen(DiskView(), model: model, width: 940, height: height)
         return (model, screen)
     }
 
@@ -83,7 +83,7 @@ import Testing
     }
 
     @Test func bandFollowsVerticalScroll() async throws {
-        let (_, screen) = try await disk()
+        let (_, screen) = try await disk(height: 500)
         defer { screen.close() }
         try await screen.click("row:" + second)
         let column = "column:" + Sample.root

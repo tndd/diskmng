@@ -96,7 +96,15 @@ final class AppModel {
     private(set) var current: DirNode?
     /// 表示中のフォルダ直下(ファイルも含む)
     private(set) var items: [Item] = []
-    var selection = Set<String>()
+    var selection = Set<String>() {
+        didSet {
+            if anchor.map(selection.contains) != true { anchor = selection.first }
+        }
+    }
+    /// 最後に選んだもの。選択から外れていれば使わない(selected で読む)
+    @ObservationIgnored private var anchor: String?
+    /// リストの並べ方
+    var listOrder = ListOrder.size
     /// 右の情報を出しているか
     var showsInspector = true {
         didSet { defaults.set(showsInspector, forKey: "inspector") }
@@ -104,8 +112,8 @@ final class AppModel {
     /// リストで、一番左の列(current)から順に開いたフォルダ
     private(set) var columns: [String] = []
     private var history = PlaceHistory()
-    /// ツリーマップの図で、クリックして中身を展開したフォルダ
-    var unfolded = Set<String>()
+    /// 直前に見ていたフォルダ。図で上へ戻る時に、そこから広がるように動かす
+    @ObservationIgnored private(set) var cameFrom = ""
     /// 読んだフォルダの中身。マウスを動かすたびに読み直さないようにする
     @ObservationIgnored private var listed: [String: [Item]] = [:]
     @ObservationIgnored private var listing = Set<String>()
@@ -171,7 +179,7 @@ final class AppModel {
         selection = []
         columns = []
         history = PlaceHistory()
-        unfolded = []
+        cameFrom = ""
         forgetListings()
     }
 
@@ -240,9 +248,31 @@ final class AppModel {
 
     func open(_ node: DirNode) {
         remember(Place(folder: node.path))
+        display(node)
+    }
+
+    /// 図で飛び越えた親も履歴に残す。列を持つのは出発点だけ。
+    func enter(_ node: DirNode) {
+        guard mode != .list, let current else { return open(node) }
+        var parents: [Place] = []
+        var ancestor = node.parent
+        while let folder = ancestor, folder !== current {
+            parents.append(Place(folder: folder.path))
+            ancestor = folder.parent
+        }
+        guard ancestor === current else { return open(node) }
+        let destination = Place(folder: node.path)
+        remember(destination)
+        for parent in parents.reversed() { history.leave(parent, for: destination) }
+        display(node)
+    }
+
+    /// 履歴の記録と復元のどちらでも、表示の更新は一度だけ行う。
+    private func display(_ node: DirNode, columns: [String] = []) {
+        cameFrom = current?.path ?? ""
         current = node
         items = contents(of: node)
-        columns = []
+        self.columns = columns
         selection = []
     }
 
@@ -260,12 +290,10 @@ final class AppModel {
               let previous = history.back(from: place, ignoringColumns: mode != .list,
                                             exists: { tree.node(at: $0) != nil }),
               let node = tree.node(at: previous.folder) else { return }
-        current = node
-        items = contents(of: node)
-        columns = previous.columns
+        display(node, columns: previous.columns)
         // 戻る前にいたフォルダを選んだ状態にする。図には列がないので、列の先のフォルダは選ばない
         let opened = mode == .list ? columns.last : nil
-        selection = Set([opened ?? items.first { $0.id == place.folder }?.id].compactMap { $0 })
+        if let id = opened ?? items.first(where: { $0.id == place.folder })?.id { pick(id) }
     }
 
     /// リストで開くフォルダの並びを変える。矢印キーで隣へ移るだけの時は、履歴に残さない
@@ -274,6 +302,48 @@ final class AppModel {
         let next = Place.linked(next, from: current.path)
         if record { remember(Place(folder: current.path, columns: next)) }
         columns = next
+    }
+
+    /// 矢印キーと return の対象で、⇧ で選ぶ範囲の起点
+    var selected: String? {
+        anchor
+    }
+
+    /// 1つだけを選ぶ
+    func pick(_ id: String) {
+        anchor = id
+        selection = [id]
+    }
+
+    /// ⌘クリックで、選ぶものを増やしたり減らしたりする
+    func toggleSelection(_ id: String) {
+        if selection.remove(id) == nil {
+            selection.insert(id)
+            anchor = id
+        }
+    }
+
+    /// folder の中身が今の画面に出ているか
+    func isShowing(_ folder: String) -> Bool {
+        current?.path == folder || mode == .list && columns.contains(folder)
+    }
+
+    /// 図とリストで共通の1回クリック。1つを選び直したら true。
+    /// ダブルクリックで中へ移った後にも動くので、folder がもう出ていなければ何もしない。
+    /// 選ぶと、見えていないのに消す対象になる
+    func click(_ id: String, in folder: String, modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags,
+               range: () -> [String]? = { nil }) -> Bool {
+        guard isShowing(folder) else { return false }
+        if modifiers.contains(.command) {
+            toggleSelection(id)
+            return false
+        }
+        if modifiers.contains(.shift), let paths = range() {
+            selection.formUnion(paths)
+            return false
+        }
+        pick(id)
+        return true
     }
 
     /// フォルダの中身。ファイルが多い時は、まず大きいものだけを返し、残りは裏で読む
@@ -317,7 +387,7 @@ final class AppModel {
             if let child {
                 // リストでは、開いていた列をそのまま残す
                 columns = mode == .list ? [child] + opened : []
-                selection = [child]
+                pick(child)
             }
         }
     }
@@ -329,7 +399,7 @@ final class AppModel {
             folder = (folder as NSString).deletingLastPathComponent
             if let node = tree.node(at: folder) {
                 open(node)
-                selection = [path]
+                pick(path)
                 section = .disk
                 return
             }
