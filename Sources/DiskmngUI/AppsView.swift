@@ -16,7 +16,7 @@ struct AppsView: View {
     var body: some View {
         @Bindable var library = model.library
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HeaderRow(section: .apps) {
                 PillPicker(selection: $library.showsLeftovers, options: [(false, "アプリ"), (true, "残骸")])
                 if !library.showsLeftovers {
                     SearchField(prompt: "アプリを探す", text: $search).frame(maxWidth: 220)
@@ -27,7 +27,6 @@ struct AppsView: View {
                     PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
                 }
             }
-            .padding(.horizontal, 20).padding(.vertical, 14)
             if !library.showsLeftovers {
                 chips
                 HStack(spacing: 0) {

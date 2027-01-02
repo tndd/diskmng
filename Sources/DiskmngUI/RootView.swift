@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var isTargeted = false
+    @State private var actionsWidth: CGFloat = 0
 
     var body: some View {
         @Bindable var model = model
@@ -12,6 +13,13 @@ struct RootView: View {
             SectionRail()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.headerReserve, actionsWidth)
+                // 全体の操作は1つだけ重ねる。画面が出る前のスキャン中にも、中止できる
+                .overlay(alignment: .topTrailing) {
+                    HeaderActions()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
+                        .probed("actions")
+                }
                 .overlay(alignment: .bottom) { BottomBar() }
                 .overlay {
                     ZStack {
@@ -26,10 +34,9 @@ struct RootView: View {
                         .animation(soft(0.2), value: isTargeted)
                 }
                 .buttonStyle(PillStyle())
-                .toolbar { RootToolbar() }
-                .navigationTitle(model.section.rawValue)
-                .navigationSubtitle(subtitle)
         }
+        // タイトルバーの高さも画面に使う
+        .ignoresSafeArea(.container, edges: .top)
         .dropDestination(for: URL.self) { urls, _ in drop(urls) } isTargeted: { isTargeted = $0 }
         .alert("diskmng", isPresented: Binding(
             get: { model.message != nil }, set: { if !$0 { model.message = nil } })
@@ -51,11 +58,6 @@ struct RootView: View {
                  + (model.trashSize.map { "(\(ByteFormat.string($0)))" } ?? "")
                  + "をすべて完全に削除します。この操作は取り消せません。")
         }
-    }
-
-    private var subtitle: String {
-        guard model.tree != nil, let time = model.lastScan else { return "" }
-        return "最終スキャン " + time.formatted(.relative(presentation: .named))
     }
 
     /// アプリを落とすと、関連ファイルごと消す画面を開く。ほかのものは場所を見せる
@@ -147,45 +149,6 @@ extension EnvironmentValues {
     }
 }
 
-/// 画面ごとに項目を変えると、切り替えのたびに組み直されて遅くなる。どの画面でも同じものだけを置く
-private struct RootToolbar: ToolbarContent {
-    @Environment(AppModel.self) private var model
-
-    private var targetName: String {
-        guard let root = model.root else { return "対象を選ぶ" }
-        if root == Paths.dataVolume { return "ディスク全体" }
-        if root == NSHomeDirectory() { return "ホーム" }
-        return (root as NSString).lastPathComponent
-    }
-
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            Menu {
-                TargetButtons()
-            } label: {
-                Label(targetName, systemImage: "folder")
-            }
-            .disabled(model.isBusy)
-            .labelStyle(.titleAndIcon)
-        }
-        ToolbarItem {
-            Button("検索", systemImage: "magnifyingglass") { model.isSearching = true }
-                .help("アプリ、ファイル、フォルダを探す(⌘K)")
-                .disabled(model.tree == nil)
-        }
-        ToolbarItem {
-            if model.isScanning {
-                Button("中止", systemImage: "xmark.circle") { model.cancelScan() }
-            } else {
-                Button("スキャン", systemImage: "arrow.clockwise") { model.refresh() }
-                    .labelStyle(.titleAndIcon)
-                    .help("前回から変わった場所だけを調べ直します")
-                    .disabled(model.root == nil || model.isBusy)
-            }
-        }
-    }
-}
-
 /// アプリを重ねている間の案内
 private struct DropHint: View {
     var body: some View {
@@ -198,13 +161,21 @@ private struct DropHint: View {
     }
 }
 
+/// 調べる場所の選択肢。今の場所にはチェックが付く
 struct TargetButtons: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        Button("ホーム") { model.select(root: NSHomeDirectory()) }
-        Button("ディスク全体") { model.select(root: Paths.dataVolume) }
+        place("ディスク全体", Paths.dataVolume)
+        place("ホーム", NSHomeDirectory())
+        if let root = model.root, root != Paths.dataVolume, root != NSHomeDirectory() {
+            place((root as NSString).lastPathComponent, root)
+        }
         Button("フォルダを選ぶ…") { model.chooseFolder() }
+    }
+
+    private func place(_ name: String, _ path: String) -> some View {
+        Toggle(name, isOn: Binding(get: { model.root == path }, set: { _ in model.select(root: path) }))
     }
 }
 

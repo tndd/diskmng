@@ -87,18 +87,22 @@ struct LargeFilesView: View {
             .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
         let all = total(matched), kind = model.fileFilter.kind
         @Bindable var model = model
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(spacing: 0) {
+        HeaderRow(section: .files) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 if model.largeFiles == nil {
-                    Text("大きなファイルを集めています").font(.title2.bold()).foregroundStyle(.secondary)
+                    Text("大きなファイルを集めています").font(.title3.bold()).foregroundStyle(.secondary)
                 } else {
-                    Text(ByteFormat.string(all)).font(.title.bold()).monospacedDigit()
+                    Text(ByteFormat.string(all)).font(.title2.bold()).monospacedDigit()
                         .contentTransition(.numericText())
                     Text("\(matched.count)件の大きなファイル").foregroundStyle(.secondary)
                 }
-                Spacer()
-                PillPicker(selection: $model.fileFilter.order, options: FileFilter.Order.allCases.map { ($0, $0.rawValue) })
             }
+            .lineLimit(1)
+            Spacer()
+            PillPicker(selection: $model.fileFilter.order, options: FileFilter.Order.allCases.map { ($0, $0.rawValue) })
+        }
+        VStack(alignment: .leading, spacing: 14) {
             GeometryReader { geometry in
                 HStack(spacing: 3) {
                     ForEach(groups, id: \.0) { group in
@@ -129,7 +133,9 @@ struct LargeFilesView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 16)
+        }
         .animation(.snappy, value: model.fileFilter.kind)
         .animation(.snappy, value: model.fileFilter.oldOnly)
     }

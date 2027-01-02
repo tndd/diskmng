@@ -35,6 +35,8 @@ struct DiskmngApp: App {
                     }
                 }
         }
+        // 上端の行は画面ごとに描く(HeaderRow)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) { ScanCommands().environment(model) }
             CommandGroup(after: .undoRedo) { RemovalCommands().environment(model) }

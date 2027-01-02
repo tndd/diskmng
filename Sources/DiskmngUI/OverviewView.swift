@@ -23,6 +23,8 @@ struct OverviewView: View {
         let look = drawn ?? last ?? model.volume.map {
             CapacityLook(total: $0.total, free: $0.free, easy: 0, caution: 0)
         }
+        VStack(spacing: 0) {
+        HeaderRow(section: .overview) {}
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 hero(look, ready: drawn != nil || last != nil).rises(0)
@@ -35,9 +37,11 @@ struct OverviewView: View {
             }
             .animation(soft(), value: late)
             .frame(maxWidth: 820)
-            .padding([.horizontal, .top], 24)
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
             .frame(maxWidth: .infinity)
             BarSpace(section: .overview)
+        }
         }
         .onChange(of: current, initial: true) { _, new in
             if let new { draw(new) }
