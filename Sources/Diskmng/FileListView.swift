@@ -125,9 +125,12 @@ struct FileListView: View {
                         }
                         .padding(.horizontal, 16)
                     }
-                    .onAppear { reveal(columns.last?.id, proxy) }
-                    .onChange(of: columns.last?.id) { _, last in
-                        withAnimation(soft()) { reveal(last, proxy) }
+                    .thinScroller(.horizontal)
+                    // 新しい列が並んでから送る。増えたのと同時に送ると、手前で止まる
+                    .task(id: columns.map(\.id)) {
+                        try? await Task.sleep(for: .milliseconds(60))
+                        guard !Task.isCancelled, let last = columns.last?.id else { return }
+                        withAnimation(soft()) { proxy.scrollTo(last, anchor: .trailing) }
                     }
                 }
             }
@@ -147,10 +150,6 @@ struct FileListView: View {
             model.open(node)
             return .handled
         }
-    }
-
-    private func reveal(_ column: String?, _ proxy: ScrollViewProxy) {
-        if let column { proxy.scrollTo(column, anchor: .trailing) }
     }
 
     private func view(_ column: Column, index: Int, columns: [Column]) -> some View {
@@ -173,6 +172,7 @@ struct FileListView: View {
                 }
                 .padding(.vertical, Self.inset)
             }
+            .thinScroller(.vertical)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top }
                 action: { _, offset in offsets[column.id] = offset }
             .onDisappear { offsets[column.id] = nil }
@@ -308,10 +308,11 @@ struct FileListView: View {
         return nil
     }
 
-    private func select(_ row: Row, at index: Int) {
+    /// record は、別の列へ移る時に指定して「戻る」で戻れるようにする
+    private func select(_ row: Row, at index: Int, record: Bool = false) {
         cursor = row.id
         model.selection = [row.id]
-        withAnimation(soft()) { model.showColumns(chain(row, at: index), record: false) }
+        withAnimation(soft()) { model.showColumns(chain(row, at: index), record: record) }
     }
 
     private func step(_ delta: Int) -> KeyPress.Result {
@@ -331,7 +332,7 @@ struct FileListView: View {
         let columns = columns
         guard let now = position(columns), now.column + 1 < columns.count,
               let first = columns[now.column + 1].rows.first else { return .ignored }
-        select(first, at: now.column + 1)
+        select(first, at: now.column + 1, record: true)
         return .handled
     }
 
@@ -344,7 +345,7 @@ struct FileListView: View {
             return .handled
         }
         let parent = columns[now.column - 1]
-        if let row = parent.rows.first(where: { $0.id == parent.opened }) { select(row, at: now.column - 1) }
+        if let row = parent.rows.first(where: { $0.id == parent.opened }) { select(row, at: now.column - 1, record: true) }
         return .handled
     }
 }
