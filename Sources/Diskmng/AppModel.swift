@@ -99,7 +99,9 @@ final class AppModel {
     var showsInspector = UserDefaults.standard.object(forKey: "inspector") as? Bool ?? true {
         didSet { defaults.set(showsInspector, forKey: "inspector") }
     }
-    var expanded = Set<String>()
+    /// リストで、一番左の列(current)から順に開いたフォルダ
+    private(set) var columns: [String] = []
+    private var history = PlaceHistory()
     /// ツリーマップの図で、クリックして中身を展開したフォルダ
     var unfolded = Set<String>()
     /// 読んだフォルダの中身。マウスを動かすたびに読み直さないようにする
@@ -156,7 +158,8 @@ final class AppModel {
         current = nil
         items = []
         selection = []
-        expanded = []
+        columns = []
+        history = PlaceHistory()
         unfolded = []
         forgetListings()
     }
@@ -181,7 +184,9 @@ final class AppModel {
             node = newTree.node(at: candidate)
             path = (candidate as NSString).deletingLastPathComponent
         }
-        open(node ?? newTree, keepSelection: true)
+        current = node ?? newTree
+        items = contents(of: node ?? newTree)
+        columns = Array(columns.prefix { newTree.node(at: $0) != nil })
         discard(old)
     }
 
@@ -220,10 +225,39 @@ final class AppModel {
 
     // MARK: - 移動と選択
 
-    func open(_ node: DirNode, keepSelection: Bool = false) {
+    func open(_ node: DirNode) {
+        remember(Place(folder: node.path))
         current = node
         items = contents(of: node)
-        if !keepSelection { selection = [] }
+        columns = []
+        selection = []
+    }
+
+    private var place: Place? { current.map { Place(folder: $0.path, columns: columns) } }
+
+    private func remember(_ next: Place) {
+        if let place { history.leave(place, for: next) }
+    }
+
+    var canGoBack: Bool { !history.past.isEmpty }
+
+    /// 直前に見ていた場所へ戻る
+    func goBack() {
+        guard let place, let tree,
+              let previous = history.back(from: place, exists: { tree.node(at: $0) != nil }),
+              let node = tree.node(at: previous.folder) else { return }
+        current = node
+        items = contents(of: node)
+        columns = previous.columns
+        // 戻る前にいたフォルダを選んだ状態にする
+        selection = Set([columns.last ?? items.first { $0.id == place.folder }?.id].compactMap { $0 })
+    }
+
+    /// リストで開くフォルダの並びを変える。矢印キーで隣へ移るだけの時は、履歴に残さない
+    func showColumns(_ next: [String], record: Bool = true) {
+        guard let current else { return }
+        if record { remember(Place(folder: current.path, columns: next)) }
+        columns = next
     }
 
     /// フォルダの中身。ファイルが多い時は、まず大きいものだけを返し、残りは裏で読む
@@ -261,8 +295,13 @@ final class AppModel {
     func goUp() {
         if let parent = current?.parent {
             let child = current?.path
+            let opened = columns
             open(parent)
-            if let child { selection = [child] }
+            if let child {
+                // リストでは、開いていた列をそのまま残す
+                columns = mode == .list ? [child] + opened : []
+                selection = [child]
+            }
         }
     }
 
