@@ -33,38 +33,83 @@ struct DiskView: View {
         .quickLookPreview($preview)
     }
 
-    private var breadcrumb: some View {
-        @Bindable var model = model
+    /// パスに出すフォルダ。リストでは、開いている列の先まで伸ばす
+    private var chain: [DirNode] {
         var chain: [DirNode] = []
         var node = model.current
         while let n = node {
             chain.insert(n, at: 0)
             node = n.parent
         }
+        if model.mode == .list { chain += model.columns.compactMap { model.tree?.node(at: $0) } }
+        return chain
+    }
+
+    /// パスの項目を押した時。列の中のフォルダなら、そこまでの列を残す
+    private func jump(to node: DirNode) {
+        if model.mode == .list, let index = model.columns.firstIndex(of: node.path) {
+            model.selection = [node.path]
+            model.showColumns(Array(model.columns.prefix(index + 1)))
+        } else {
+            model.open(node)
+        }
+    }
+
+    /// 「戻る」とパスを1つの枠にまとめる
+    private var pathBar: some View {
+        let chain = chain
+        let crumbs = HStack(spacing: 4) {
+            ForEach(chain, id: \.path) { node in
+                let last = node === chain.last
+                if node.parent != nil {
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                }
+                Button(node.parent == nil ? Paths.display(node.name) : node.name) {
+                    withAnimation(soft()) { jump(to: node) }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(last ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
+                .fontWeight(last ? .medium : .regular)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        return HStack(spacing: 0) {
+            Button("戻る", systemImage: "chevron.left") { withAnimation(soft()) { model.goBack() } }
+                .labelStyle(.iconOnly).buttonStyle(.plain)
+                .frame(width: 30, height: 28).contentShape(Rectangle())
+                .foregroundStyle(model.canGoBack ? .primary : .tertiary)
+                .disabled(!model.canGoBack).help("戻る (⌘[)")
+            Divider().frame(height: 16)
+            // 入りきらない時だけ横に送れるようにして、深い方を見せる
+            ViewThatFits(in: .horizontal) {
+                crumbs.fixedSize()
+                ScrollView(.horizontal) { crumbs }
+                    .scrollIndicators(.never)
+                    .defaultScrollAnchor(.trailing)
+            }
+        }
+        .frame(height: 28)
+        .background(.primary.opacity(0.05), in: Capsule())
+        .clipShape(Capsule())
+    }
+
+    private var breadcrumb: some View {
+        @Bindable var model = model
         return HStack(spacing: 10) {
             PillPicker(selection: $model.mode, options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")])
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(chain, id: \.path) { node in
-                        if node.parent != nil { Image(systemName: "chevron.right").font(.caption2) }
-                        Button(node.parent == nil ? Paths.display(node.name) : node.name) { model.open(node) }
-                            .buttonStyle(.borderless)
-                    }
-                }
-            }
+            pathBar
             Spacer()
             if model.mode == .treemap {
                 if !model.unfolded.isEmpty { Button("展開を閉じる") { model.unfolded = [] } }
             }
-            if model.mode != .list {
-                Menu("色: \(model.colorMode.rawValue)") {
-                    Picker("色分け", selection: $model.colorMode) {
-                        ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.inline)
+            Menu("色: \(model.colorMode.rawValue)") {
+                Picker("色分け", selection: $model.colorMode) {
+                    ForEach(ColorMode.allCases) { Text($0.rawValue).tag($0) }
                 }
-                .menuStyle(.borderlessButton).fixedSize()
+                .pickerStyle(.inline)
             }
+            .menuStyle(.borderlessButton).fixedSize()
             Text(ByteFormat.string(model.current?.size ?? 0)).monospacedDigit().bold()
             Button("情報", systemImage: "sidebar.trailing") { model.showsInspector.toggle() }
                 .labelStyle(.iconOnly).buttonStyle(.borderless).help("右の情報を出すか隠す")

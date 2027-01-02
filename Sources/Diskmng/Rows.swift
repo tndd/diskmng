@@ -34,28 +34,18 @@ struct IconTile: View {
     }
 }
 
-/// 選べる行を縦に並べる。クリック、⌘ と ⇧ を使った選択、矢印キーに対応する
+/// まとめて消すものを選ぶ一覧。行のどこを押しても印が付く。⇧ を使った範囲の選択と矢印キーに対応する
 struct CardList<Element: Identifiable, Row: View>: View where Element.ID == String {
-    enum Style {
-        /// 行のどこを押しても印が付く。まとめて消すものを選ぶ一覧に使う
-        case check
-        /// 1つを選び、⌘ と ⇧ で増やす。選んだものの詳細を別に出す一覧に使う
-        case select
-    }
-
     @FocusState private var focused: Bool
     @State private var cursor: String?
     let items: [Element]
     @Binding var selection: Set<String>
-    var style = Style.check
     var spacing: CGFloat = 6
     var section = Section.files
     /// ダブルクリックと return
     var open: ((Element) -> Void)?
     /// スペースキー
     var preview: ((Element) -> Void)?
-    /// ← と →。処理した場合は true
-    var fold: ((Element, Bool) -> Bool)?
     var paths: (Element) -> [String]
     @ViewBuilder let row: (Element) -> Row
 
@@ -68,7 +58,7 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
             return
         }
         cursor = element.id
-        if style == .check || flags.contains(.command) { toggle(element.id) } else { selection = [element.id] }
+        toggle(element.id)
     }
 
     private func toggle(_ id: String) {
@@ -80,7 +70,6 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
         let now = items.firstIndex { $0.id == (cursor ?? selection.first) }
         let index = now.map { min(items.count - 1, max(0, $0 + step)) } ?? 0
         cursor = items[index].id
-        if style == .select { selection = [items[index].id] }
         proxy.scrollTo(items[index].id)
         return .handled
     }
@@ -101,9 +90,9 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
                 LazyVStack(spacing: spacing) {
                     ForEach(items) { element in
                         let selected = selection.contains(element.id)
-                        RowSurface(selected: selected, focused: focused && cursor == element.id, card: style == .check) {
+                        RowSurface(selected: selected, focused: focused && cursor == element.id) {
                             HStack(spacing: 12) {
-                                if style == .check { CheckMark(on: selected) }
+                                CheckMark(on: selected)
                                 row(element)
                             }
                         }
@@ -124,12 +113,10 @@ struct CardList<Element: Identifiable, Row: View>: View where Element.ID == Stri
             .focusEffectDisabled()
             .onKeyPress(.upArrow) { move(-1, proxy) }
             .onKeyPress(.downArrow) { move(1, proxy) }
-            .onKeyPress(.leftArrow) { onCursor { fold?($0, false) ?? false } }
-            .onKeyPress(.rightArrow) { onCursor { fold?($0, true) ?? false } }
             .onKeyPress(.space) { onCursor { preview?($0); return preview != nil } }
             .onKeyPress(.return) {
                 onCursor { element in
-                    if style == .check { toggle(element.id) } else { open?(element) }
+                    toggle(element.id)
                     return true
                 }
             }
