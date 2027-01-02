@@ -310,14 +310,14 @@ struct FileListView: View {
     private func click(_ row: ListRow, in folder: String) {
         focused = true
         let columns = columns
-        // ⇧ クリックは、同じ列の中なら間をまとめて選ぶ
-        if NSEvent.modifierFlags.contains(.shift), let index = columns.firstIndex(where: { $0.id == folder }),
-           let from = current(columns), from.column == index, let to = columns[index].index(of: row.id) {
-            model.selection.formUnion(columns[index].rows[min(from.row, to)...max(from.row, to)].map(\.id))
-            return
+        guard let index = columns.firstIndex(where: { $0.id == folder }) else { return }
+        let column = columns[index]
+        let single = model.click(row.id, in: folder) {
+            guard let from = current(columns), from.column == index, let to = column.index(of: row.id)
+            else { return nil }
+            return column.rows[min(from.row, to)...max(from.row, to)].map(\.id)
         }
-        guard model.click(row.id, in: folder), let index = columns.firstIndex(where: { $0.id == folder })
-        else { return }
+        guard single else { return }
         withAnimation(soft()) { model.showColumns(chain(row, at: index)) }
     }
 
