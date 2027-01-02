@@ -149,7 +149,7 @@ struct SettingsView: View {
             PillPicker(selection: model.appearance, options: Appearance.allCases.map { ($0, $0.rawValue) })
             Divider()
             Text("配色").bold()
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(Theme.allCases) { theme in
                     ThemeSwatch(theme: theme, selected: self.model.theme == theme) {
                         withAnimation(soft(0.2)) { self.model.theme = theme }
