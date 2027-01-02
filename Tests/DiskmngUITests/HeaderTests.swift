@@ -17,4 +17,19 @@ extension ScreenTests {
         #expect(actions.maxX <= 941 && actions.minY < 1, "\(actions)")
         #expect(row.maxX <= actions.minX, "\(row) / \(actions)")
     }
+
+    /// 右上は検索が左、場所と再スキャンが右端。場所の一覧はウィンドウの中に開き、外を押すと閉じる
+    @Test func placePanelOpensAndCloses() async throws {
+        let model = Sample.model()
+        model.section = .disk
+        let screen = try await Offscreen(RootView(), model: model, width: 940, height: 600)
+        defer { screen.close() }
+        #expect(try screen.frame("search").maxX < screen.frame("place").minX)
+        try await screen.click("place")
+        let panel = try screen.frame("places")
+        try screen.snapshot("header-places")
+        #expect(panel.maxX <= 941 && panel.minX > 0 && panel.maxY < 600, "\(panel)")
+        try await screen.click("search", offset: CGSize(width: -400, height: 300))
+        #expect(screen.probe.frames["places"] == nil)
+    }
 }

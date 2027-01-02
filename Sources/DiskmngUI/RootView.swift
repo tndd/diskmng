@@ -5,6 +5,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var isTargeted = false
     @State private var actionsWidth: CGFloat = 0
+    @State private var choosingPlace = false
 
     var body: some View {
         @Bindable var model = model
@@ -16,11 +17,24 @@ struct RootView: View {
                 .environment(\.headerReserve, actionsWidth)
                 // 全体の操作は1つだけ重ねる。画面が出る前のスキャン中にも、中止できる
                 .overlay(alignment: .topTrailing) {
-                    HeaderActions()
+                    HeaderActions(choosingPlace: $choosingPlace)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                         .probed("actions")
                 }
                 .overlay(alignment: .bottom) { BottomBar() }
+                .overlay {
+                    ZStack {
+                        if choosingPlace {
+                            PlacePanel { choosingPlace = false }
+                                .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                        }
+                    }
+                    .animation(soft(0.2), value: choosingPlace)
+                }
+                // ほかへ移ったら閉じる
+                .onChange(of: model.section) { choosingPlace = false }
+                .onChange(of: model.isSearching) { choosingPlace = false }
+                .onChange(of: model.isBusy) { choosingPlace = false }
                 .overlay {
                     ZStack {
                         if model.isSearching {
@@ -158,24 +172,6 @@ private struct DropHint: View {
             .overlay { shape.strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [8, 6])) }
             .padding(16)
             .allowsHitTesting(false)
-    }
-}
-
-/// 調べる場所の選択肢。今の場所にはチェックが付く
-struct TargetButtons: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        place("ディスク全体", Paths.dataVolume)
-        place("ホーム", NSHomeDirectory())
-        if let root = model.root, root != Paths.dataVolume, root != NSHomeDirectory() {
-            place((root as NSString).lastPathComponent, root)
-        }
-        Button("フォルダを選ぶ…") { model.chooseFolder() }
-    }
-
-    private func place(_ name: String, _ path: String) -> some View {
-        Toggle(name, isOn: Binding(get: { model.root == path }, set: { _ in model.select(root: path) }))
     }
 }
 
