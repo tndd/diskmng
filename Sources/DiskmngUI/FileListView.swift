@@ -126,6 +126,10 @@ struct FileListView: View {
                                 if index + 1 < columns.count {
                                     LinkView(column: column, next: columns[index + 1], height: geometry.size.height,
                                              offsets: offsets)
+                                        .background { separator }
+                                } else {
+                                    // 一番右の列にも、他の列と同じ位置に線を引く
+                                    Color.clear.frame(width: Self.linkWidth).background { separator }
                                 }
                             }
                         }
@@ -158,6 +162,11 @@ struct FileListView: View {
             model.open(node)
             return .handled
         }
+    }
+
+    /// 列を区切る薄い線。帯の下に敷く
+    private var separator: some View {
+        Rectangle().fill(.primary.opacity(0.1)).frame(width: 1)
     }
 
     private func view(_ column: Column, index: Int, columns: [Column]) -> some View {
