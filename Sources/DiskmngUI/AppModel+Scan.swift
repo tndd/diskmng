@@ -99,8 +99,7 @@ extension AppModel {
                 refresh()
                 if previous != nil { await prepareScreens() }
             } else {
-                await prepareScreens()
-                await updateReport()
+                await collect()
             }
         }
     }
@@ -143,9 +142,9 @@ extension AppModel {
                 case .full: status = "全体をスキャンしました(\(seconds))"
                 case .incremental(let count): status = "\(count)か所の変化を反映しました(\(seconds))"
                 }
-                await prepareScreens()
-                await measureTrash()
-                await updateReport()
+                async let trash: Void = measureTrash()
+                await collect()
+                await trash
             } catch {
                 message = "スキャンできませんでした: \(error)"
                 status = ""
@@ -164,9 +163,22 @@ extension AppModel {
         defaults.data(forKey: candidatesKey).flatMap { try? JSONDecoder().decode([Candidate].self, from: $0) }
     }
 
+    /// 候補、大きなファイル、増減は互いに関係がないので、同時に調べる
+    private func collect() async {
+        async let screens: Void = prepareScreens()
+        async let changes: Void = updateReport()
+        _ = await (screens, changes)
+    }
+
     /// 全フォルダを調べるので、裏で先に済ませておく。画面を開いた時に待たせない
     func prepareScreens() async {
         guard let tree else { return }
+        async let candidates: Void = prepareCandidates(tree)
+        async let files: Void = prepareLargeFiles(tree)
+        _ = await (candidates, files)
+    }
+
+    private func prepareCandidates(_ tree: DirNode) async {
         let rules = rules
         let found = await Task.detached {
             Cleanup.candidates(tree, rules: rules) { FileManager.default.fileExists(atPath: $0) }
@@ -181,7 +193,10 @@ extension AppModel {
             candidates = found
         }
         if let data = try? JSONEncoder().encode(found) { defaults.set(data, forKey: candidatesKey) }
+    }
 
+    private func prepareLargeFiles(_ tree: DirNode) async {
+        let rules = rules
         let files = await Task.detached {
             LargeFile.group(Cleanup.largeFiles(tree, rules: rules) { FileManager.default.fileExists(atPath: $0) }) {
                 var st = stat()
