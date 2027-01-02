@@ -115,6 +115,32 @@ import SwiftUI
         try await settle()
     }
 
+    /// 枠の中の点(左上から)をつかみ、縦と横に by だけ動かして離す
+    func drag(_ name: String, from start: CGPoint, by offset: CGSize) async throws {
+        let frame = try frame(name)
+        let from = NSPoint(x: frame.minX + start.x, y: host.bounds.height - frame.minY - start.y)
+        guard let target = host.hitTest(from) else { throw Failure(description: "\(name) をつかめません") }
+        func send(_ type: NSEvent.EventType, _ share: CGFloat) {
+            let point = NSPoint(x: from.x + offset.width * share, y: from.y - offset.height * share)
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+            else { return }
+            switch type {
+            case .leftMouseDown: target.mouseDown(with: event)
+            case .leftMouseUp: target.mouseUp(with: event)
+            default: target.mouseDragged(with: event)
+            }
+        }
+        send(.leftMouseDown, 0)
+        for step in 1...5 {
+            try await Task.sleep(for: .milliseconds(30))
+            send(.leftMouseDragged, CGFloat(step) / 5)
+        }
+        send(.leftMouseUp, 1)
+        try await settle()
+    }
+
     enum Key: UInt16 {
         case left = 123, right = 124, down = 125, up = 126, `return` = 36
 
