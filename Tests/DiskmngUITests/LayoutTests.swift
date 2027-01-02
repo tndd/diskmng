@@ -117,6 +117,24 @@ extension ScreenTests {
         #expect(model.current?.path == Sample.root)
     }
 
+    /// esc はカードを閉じ、次の esc で戻る
+    @Test(arguments: [ViewMode.treemap, .sunburst, .list]) func escapeGoesBack(mode: ViewMode) async throws {
+        let (model, screen) = try await disk(mode)
+        defer { screen.close() }
+        model.open(try #require(model.tree?.node(at: Sample.path("Developer"))))
+        try await screen.settle()
+        if mode != .list {
+            let name = mode == .treemap ? "treemap" : "sunburst", area = try screen.frame(name)
+            let radius = (min(area.width, area.height) / 2 - 8) * 0.37
+            try await screen.rightClick(name, at: mode == .treemap ? CGPoint(x: 30, y: 10)
+                : CGPoint(x: area.width / 2 + radius * 0.5, y: area.height / 2 - radius * 0.86))
+            try await screen.press(.escape)
+            #expect(model.current?.path == Sample.path("Developer"), "1回目はカードを閉じるだけ")
+        }
+        try await screen.press(.escape)
+        #expect(model.current?.path == Sample.root)
+    }
+
     @Test func mapCommandClickThenReturn() async throws {
         let (model, screen) = try await disk(.treemap)
         defer { screen.close() }

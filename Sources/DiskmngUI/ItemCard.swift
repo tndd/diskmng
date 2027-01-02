@@ -98,11 +98,6 @@ private struct ItemCardLayer: ViewModifier {
                 }
                 .animation(soft(0.18), value: anchor)
             }
-            .onKeyPress(.escape) {
-                guard anchor != nil else { return .ignored }
-                anchor = nil
-                return .handled
-            }
             // 図が変わったら、前の図のカードは残さない
             .onChange(of: folder) { anchor = nil }
             .onChange(of: size) { anchor = nil }

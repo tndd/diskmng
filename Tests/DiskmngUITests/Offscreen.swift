@@ -159,7 +159,7 @@ import SwiftUI
     }
 
     enum Key: UInt16 {
-        case left = 123, right = 124, down = 125, up = 126, `return` = 36
+        case left = 123, right = 124, down = 125, up = 126, `return` = 36, escape = 53
 
         var characters: String {
             let code = switch self {
@@ -168,6 +168,7 @@ import SwiftUI
             case .down: NSDownArrowFunctionKey
             case .up: NSUpArrowFunctionKey
             case .return: 13
+            case .escape: 27
             }
             return String(UnicodeScalar(code)!)
         }
@@ -175,7 +176,7 @@ import SwiftUI
 
     private func event(_ key: Key) throws -> NSEvent {
         guard let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: key == .return ? [] : [.numericPad, .function],
+            with: .keyDown, location: .zero, modifierFlags: key == .return || key == .escape ? [] : [.numericPad, .function],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
             keyCode: key.rawValue) else { throw Failure(description: "キーを作れません") }

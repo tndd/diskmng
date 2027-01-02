@@ -7,14 +7,16 @@ struct DiskView: View {
     @State private var preview: URL?
     /// 上の段が狭いので、メニューを記号だけにしているか
     @State private var narrow = false
+    /// 図で開いているカード。esc で閉じるか戻るかを、1か所で決める
+    @State private var card: CardAnchor?
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 breadcrumb
                 switch model.mode {
-                case .treemap: TreemapView()
-                case .sunburst: SunburstView()
+                case .treemap: TreemapView(card: $card)
+                case .sunburst: SunburstView(card: $card)
                 case .list: FileListView()
                 }
             }
@@ -32,7 +34,23 @@ struct DiskView: View {
             preview = URL(fileURLWithPath: path)
             return .handled
         }
+        .onKeyPress(.escape) {
+            if card != nil {
+                card = nil
+                return .handled
+            }
+            return goBack() ? .handled : .ignored
+        }
+        .onChange(of: model.mode) { card = nil }
+        .background { MouseBack { _ = goBack() } }
         .quickLookPreview($preview)
+    }
+
+    /// esc とマウスの「戻る」。隠れている間と検索中は動かさない
+    private func goBack() -> Bool {
+        guard model.section == .disk, !model.isSearching, model.canGoBack else { return false }
+        withAnimation(soft()) { model.goBack() }
+        return true
     }
 
     /// パスに出すフォルダ。リストでは、開いている列の先まで伸ばす
@@ -232,7 +250,7 @@ struct TreemapView: View {
     @State private var hover = Hover()
     @FocusState private var focused: Bool
     @State private var cache = CellCache()
-    @State private var card: CardAnchor?
+    @Binding var card: CardAnchor?
 
     /// 変わった時に図を動かすもの。ウィンドウの大きさは含めない
     private struct Key: Equatable {
@@ -467,7 +485,7 @@ struct SunburstView: View {
     @FocusState private var focused: Bool
 
     @State private var cache = NameCache()
-    @State private var card: CardAnchor?
+    @Binding var card: CardAnchor?
 
     private static let depth = 4
 
