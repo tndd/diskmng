@@ -11,11 +11,13 @@ struct MapFrame {
     }
 }
 
-/// クリック回数とメニューを開いた位置は、ポインタの移動履歴から推測せずイベントから取る。
+/// クリック回数と右クリックした位置は、ポインタの移動履歴から推測せずイベントから取る。
 struct MapInput: NSViewRepresentable {
-    let frame: MapFrame
+    /// その点にある項目の番号
+    let index: (CGPoint) -> Int?
     let click: (Int, NSEvent.ModifierFlags) -> Void
-    let menu: (Int) -> NSMenu?
+    /// 右クリックと control クリック。項目のない所では nil
+    let secondary: (Int?, CGPoint) -> Void
 
     func makeNSView(context: Context) -> Surface { Surface() }
 
@@ -31,11 +33,11 @@ struct MapInput: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             press = nil
             if event.modifierFlags.contains(.control) {
-                super.mouseDown(with: event)
+                rightMouseDown(with: event)
                 return
             }
             let point = convert(event.locationInWindow, from: nil)
-            guard event.clickCount == 1, let input, let index = input.frame.index(at: point) else { return }
+            guard event.clickCount == 1, let input, let index = input.index(point) else { return }
             press = (input, index, event.modifierFlags)
         }
 
@@ -43,14 +45,13 @@ struct MapInput: NSViewRepresentable {
             defer { press = nil }
             let point = convert(event.locationInWindow, from: nil)
             // 押している間に図が動いても、押した枠を基準にする。別の枠へドラッグしたら取り消す。
-            guard let press, press.input.frame.index(at: point) == press.index else { return }
+            guard let press, press.input.index(point) == press.index else { return }
             press.input.click(press.index, press.flags)
         }
 
-        override func menu(for event: NSEvent) -> NSMenu? {
+        override func rightMouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
-            guard let input, let index = input.frame.index(at: point) else { return nil }
-            return input.menu(index)
+            input?.secondary(input?.index(point), point)
         }
     }
 }

@@ -116,17 +116,18 @@ import SwiftUI
         try await settle()
     }
 
-    func contextMenu(_ name: String, at start: CGPoint) throws -> NSMenu {
+    /// 枠の左上から測った点を右クリックする
+    func rightClick(_ name: String, at start: CGPoint) async throws {
         let frame = try frame(name)
         let point = NSPoint(x: frame.minX + start.x, y: host.bounds.height - frame.minY - start.y)
         guard let target = host.hitTest(point),
               let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
                                              timestamp: ProcessInfo.processInfo.systemUptime,
                                              windowNumber: window.windowNumber, context: nil,
-                                             eventNumber: 1, clickCount: 1, pressure: 1),
-              let menu = target.menu(for: event) else { throw Failure(description: "メニューがありません") }
-        menu.update()
-        return menu
+                                             eventNumber: 1, clickCount: 1, pressure: 1)
+        else { throw Failure(description: "\(name) を右クリックできません") }
+        target.rightMouseDown(with: event)
+        try await settle()
     }
 
     /// 枠の左上から測った点をつかみ、縦と横に by だけ動かして離す。動かすたびに moved を呼ぶ
@@ -158,7 +159,7 @@ import SwiftUI
     }
 
     enum Key: UInt16 {
-        case left = 123, right = 124, down = 125, up = 126, `return` = 36
+        case left = 123, right = 124, down = 125, up = 126, `return` = 36, escape = 53
 
         var characters: String {
             let code = switch self {
@@ -167,6 +168,7 @@ import SwiftUI
             case .down: NSDownArrowFunctionKey
             case .up: NSUpArrowFunctionKey
             case .return: 13
+            case .escape: 27
             }
             return String(UnicodeScalar(code)!)
         }
@@ -174,7 +176,7 @@ import SwiftUI
 
     private func event(_ key: Key) throws -> NSEvent {
         guard let event = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: key == .return ? [] : [.numericPad, .function],
+            with: .keyDown, location: .zero, modifierFlags: key == .return || key == .escape ? [] : [.numericPad, .function],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
             keyCode: key.rawValue) else { throw Failure(description: "キーを作れません") }
