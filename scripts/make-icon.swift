@@ -1,4 +1,4 @@
-// グレーの台紙に、藍と鉱物の色の二重の輪のサンバーストを描いたアプリアイコンを作る: swift make-icon.swift <out.iconset>
+// 黒い台紙に、藍と鉱物の色の二重の輪のサンバーストを描いたアプリアイコンを作る: swift make-icon.swift <out.iconset>
 // 寸法の根拠は docs/design.md の「アイコン」
 import AppKit
 
@@ -12,7 +12,7 @@ func rgb(_ hex: Int, _ alpha: CGFloat = 1) -> NSColor {
 func mix(_ hex: Int, _ other: NSColor, _ amount: CGFloat) -> NSColor {
     rgb(hex).blended(withFraction: amount, of: other)!
 }
-// 強調色の藍と、鉱物の色(Theme.standard)。グレーの上で沈まないように、少し濃く鮮やかにする
+// 強調色の藍と、鉱物の色(Theme.standard)。台紙の上で沈まないように、少し濃く鮮やかにする
 let indigo = 0x4656D6, malachite = 0x34907F, ochre = 0xE0A443, cinnabar = 0xAE4A45, azurite = 0x7F98E0
 
 /// 1024 四方の座標で描く。影だけは座標の拡大縮小が効かないので、scale を掛ける
@@ -80,12 +80,12 @@ struct Artist {
     func icon() {
         let shape = NSBezierPath(roundedRect: plate, xRadius: radius, yRadius: radius)
         shadow(.black.withAlphaComponent(0.32), down: 10, blur: 24) {
-            rgb(0xBFC3CD).setFill()
+            rgb(0x202020).setFill()
             shape.fill()
         }
-        NSGradient(starting: rgb(0xE3E5EA), ending: rgb(0xBFC3CD))!.draw(in: shape, angle: -90)
+        NSGradient(starting: rgb(0x303030), ending: rgb(0x202020))!.draw(in: shape, angle: -90)
 
-        rim(shape, 0.7, width: 4)
+        rim(shape, 0.2, width: 4)
 
         slice(112, 212, 0, 150, indigo)
         slice(112, 212, 150, 260, malachite)
