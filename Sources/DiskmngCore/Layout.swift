@@ -151,4 +151,35 @@ public enum Sunburst {
         add(node, depth: 0, start: 0)
         return result
     }
+
+    /// 扇形の真ん中に横書きで置く枠が、はみ出さずに収まるか。角度は12時を0として時計回りの 0…1
+    public static func fits(_ size: CGSize, start: Double, end: Double, inner: Double, outer: Double) -> Bool {
+        let angle = (start + end) * .pi, middle = (inner + outer) / 2
+        let x = sin(angle) * middle, y = -cos(angle) * middle
+        let width = size.width / 2, height = size.height / 2
+        // 枠の中で中心に一番近い点が、内側の円より外にある
+        guard hypot(max(0, abs(x) - width), max(0, abs(y) - height)) >= inner else { return false }
+        return [(-width, -height), (width, -height), (-width, height), (width, height)].allSatisfy { dx, dy in
+            let px = x + dx, py = y + dy
+            var turn = atan2(px, -py) / (2 * .pi)
+            if turn < 0 { turn += 1 }
+            return hypot(px, py) <= outer && (end - start > 0.999 || turn >= start && turn <= end)
+        }
+    }
+
+    /// 収まる長さまで縮めた名前。3文字も残らなければ出さない
+    public static func label(_ name: String, fits: (String) -> Bool) -> String? {
+        if fits(name) { return name }
+        var low = 3, high = name.count - 1, found: String?
+        while low <= high {
+            let count = (low + high) / 2, short = name.prefix(count) + "…"
+            if fits(String(short)) {
+                found = String(short)
+                low = count + 1
+            } else {
+                high = count - 1
+            }
+        }
+        return found
+    }
 }

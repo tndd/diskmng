@@ -457,7 +457,20 @@ struct SunburstView: View {
     @State private var hovered: String?
     @FocusState private var focused: Bool
 
+    @State private var cache = NameCache()
+
     private static let depth = 4
+
+    @MainActor private final class NameCache {
+        struct Key: Equatable {
+            var tree: ObjectIdentifier?
+            var folder: String
+            var radius: CGFloat
+            var version: Int
+        }
+        var key: Key?
+        var names: [String?] = []
+    }
 
     private struct Key: Equatable {
         var tree: ObjectIdentifier?
@@ -528,6 +541,25 @@ struct SunburstView: View {
         })
     }
 
+    /// 扇形ごとの、中に収まる名前。文字を測るので、図か大きさが変わった時だけ作る
+    private func names(_ arcs: [Arc], radius: CGFloat) -> [String?] {
+        let key = NameCache.Key(tree: model.tree.map(ObjectIdentifier.init), folder: model.current?.path ?? "",
+                                radius: radius, version: model.contentVersion)
+        if cache.key == key { return cache.names }
+        let font = NSFont.preferredFont(forTextStyle: .caption2)
+        cache.key = key
+        cache.names = arcs.map { arc in
+            let (inner, outer) = radii(Double(arc.depth), radius: radius)
+            return Sunburst.label(arc.item.name) { text in
+                let size = (text as NSString).size(withAttributes: [.font: font])
+                // 境目の線に文字が触れないように、左右に余白を足す
+                return Sunburst.fits(CGSize(width: size.width + 6, height: size.height),
+                                     start: arc.start, end: arc.end, inner: inner, outer: outer)
+            }
+        }
+        return cache.names
+    }
+
     private func draw(_ context: GraphicsContext, size: CGSize, arcs: [Arc], shapes: [Shape], settled: Bool) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius = min(size.width, size.height) / 2 - 8
@@ -544,16 +576,11 @@ struct SunburstView: View {
                            lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
         }
         // 名前は、動き終わってから、入る大きさの扇形にだけ出す
-        for arc in settled ? arcs : [] {
+        for (arc, name) in zip(arcs, settled ? names(arcs, radius: radius) : []) {
+            guard let name else { continue }
             let (inner, outer) = radii(Double(arc.depth), radius: radius)
             let middle = (inner + outer) / 2
-            let length = (arc.end - arc.start) * 2 * .pi * middle
-            guard length > 46, outer - inner > 18 else { continue }
             let angle = (arc.start + arc.end) * .pi
-            let room = Int(min(length, (outer - inner) * 1.6) / 6.5)
-            guard room >= 4 else { continue }
-            var name: String = arc.item.name
-            if name.count > room { name = String(name.prefix(room - 1)) + "…" }
             context.draw(Text(name).font(.caption2).foregroundStyle(model.fill(for: arc.item, depth: arc.depth).ink),
                          at: CGPoint(x: center.x + sin(angle) * middle, y: center.y - cos(angle) * middle))
         }
