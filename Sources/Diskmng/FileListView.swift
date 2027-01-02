@@ -13,7 +13,7 @@ struct FileListView: View {
         var id: String { item.id }
     }
 
-    private struct Column: Identifiable {
+    fileprivate struct Column: Identifiable {
         var folder: DirNode
         var id: String
         var rows: [Row]
@@ -38,18 +38,23 @@ struct FileListView: View {
     /// 1つの列に出す行の上限。超えた分は大きい順の残りをまとめる
     private static let limit = 1000
     private static let width: CGFloat = 220
-    private static let linkWidth: CGFloat = 24
+    fileprivate static let linkWidth: CGFloat = 24
     nonisolated fileprivate static let spacing: CGFloat = 2
     nonisolated fileprivate static let inset: CGFloat = 4
 
     @Environment(AppModel.self) private var model
     @State private var order = Order.size
-    /// 列ごとの縦のスクロール位置。つなぐ帯を行に合わせるのに使う
-    @State private var offsets: [String: CGFloat] = [:]
+    /// 列ごとの縦のスクロール位置。読むのは帯だけにする
+    @State private var offsets = Offsets()
     /// ⇧ と矢印キーの起点
     @State private var cursor: String?
     @State private var position = ScrollPosition(edge: .leading)
     @FocusState private var focused: Bool
+
+    /// ここの画面全体で持つと、スクロールのたびに全部の列を作り直して引っかかる
+    @Observable fileprivate final class Offsets {
+        var byColumn: [String: CGFloat] = [:]
+    }
 
     enum Order: String, CaseIterable { case size = "大きい順", rate = "増加順", modified = "新しい順", name = "名前順" }
 
@@ -119,7 +124,8 @@ struct FileListView: View {
                                     .frame(width: Self.width)
                                     .transition(.opacity.combined(with: .offset(x: -12)))
                                 if index + 1 < columns.count {
-                                    link(column, columns[index + 1], height: geometry.size.height)
+                                    LinkView(column: column, next: columns[index + 1], height: geometry.size.height,
+                                             offsets: offsets)
                                 }
                             }
                         }
@@ -175,8 +181,8 @@ struct FileListView: View {
             }
             .thinScroller(.vertical)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top }
-                action: { _, offset in offsets[column.id] = offset }
-            .onDisappear { offsets[column.id] = nil }
+                action: { _, offset in offsets.byColumn[column.id] = offset }
+            .onDisappear { offsets.byColumn[column.id] = nil }
             .onAppear { if let opened = column.opened { proxy.scrollTo(opened) } }
             .onChange(of: cursor) { _, id in
                 if let id, column.rows.contains(where: { $0.id == id }) { proxy.scrollTo(id) }
@@ -216,11 +222,7 @@ struct FileListView: View {
             }
             .padding(.horizontal, 6)
             .frame(maxHeight: .infinity)
-            .background(alignment: .leading) {
-                GeometryReader { geometry in
-                    row.color.opacity(0.18).frame(width: geometry.size.width * row.share)
-                }
-            }
+            .background { row.color.opacity(0.18).scaleEffect(x: row.share, anchor: .leading) }
             .background {
                 if linked { row.color.opacity(0.22) }
                 if selected { Rectangle().fill(.tint.opacity(0.18)) }
@@ -235,20 +237,26 @@ struct FileListView: View {
     }
 
     /// 開いている行と、次の列全体をつなぐ帯。行が画面の外にある時は、列の上端か下端に留める
-    @ViewBuilder
-    private func link(_ column: Column, _ next: Column, height: CGFloat) -> some View {
-        if let opened = column.opened, let frame = column.frame(of: opened),
-           let row = column.rows.first(where: { $0.id == opened }) {
-            let offset = offsets[column.id] ?? 0, nextOffset = offsets[next.id] ?? 0
-            let top = min(height - 3, max(0, frame.top - offset))
-            let bottom = max(top + 3, min(height, frame.top + frame.height - offset))
-            let end = max(bottom - top, min(height, next.contentHeight - nextOffset))
-            Link(top: top, bottom: bottom, start: max(0, Self.inset - nextOffset), end: end)
-                .fill(row.color.opacity(0.24))
-                .frame(width: Self.linkWidth, height: height)
-                .accessibilityHidden(true)
-        } else {
-            Color.clear.frame(width: Self.linkWidth)
+    private struct LinkView: View {
+        let column: Column
+        let next: Column
+        let height: CGFloat
+        let offsets: Offsets
+
+        var body: some View {
+            if let opened = column.opened, let frame = column.frame(of: opened),
+               let row = column.rows.first(where: { $0.id == opened }) {
+                let offset = offsets.byColumn[column.id] ?? 0, nextOffset = offsets.byColumn[next.id] ?? 0
+                let top = min(height - 3, max(0, frame.top - offset))
+                let bottom = max(top + 3, min(height, frame.top + frame.height - offset))
+                let end = max(bottom - top, min(height, next.contentHeight - nextOffset))
+                Link(top: top, bottom: bottom, start: max(0, FileListView.inset - nextOffset), end: end)
+                    .fill(row.color.opacity(0.24))
+                    .frame(width: FileListView.linkWidth, height: height)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear.frame(width: FileListView.linkWidth)
+            }
         }
     }
 
