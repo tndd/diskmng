@@ -129,8 +129,9 @@ import SwiftUI
         return menu
     }
 
-    /// 枠の中の点(左上から)をつかみ、縦と横に by だけ動かして離す
-    func drag(_ name: String, from start: CGPoint, by offset: CGSize) async throws {
+    /// 枠の左上から測った点をつかみ、縦と横に by だけ動かして離す。動かすたびに moved を呼ぶ
+    func drag(_ name: String, from start: CGPoint, by offset: CGSize, steps: Int = 5,
+              moved: () throws -> Void = {}) async throws {
         let frame = try frame(name)
         let from = NSPoint(x: frame.minX + start.x, y: host.bounds.height - frame.minY - start.y)
         guard let target = host.hitTest(from) else { throw Failure(description: "\(name) をつかめません") }
@@ -147,9 +148,10 @@ import SwiftUI
             }
         }
         send(.leftMouseDown, 0)
-        for step in 1...5 {
+        for step in 1...steps {
             try await Task.sleep(for: .milliseconds(30))
-            send(.leftMouseDragged, CGFloat(step) / 5)
+            try moved()
+            send(.leftMouseDragged, CGFloat(step) / CGFloat(steps))
         }
         send(.leftMouseUp, 1)
         try await settle()
@@ -177,6 +179,12 @@ import SwiftUI
             characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
             keyCode: key.rawValue) else { throw Failure(description: "キーを作れません") }
         return event
+    }
+
+    /// 検索欄などへキー入力が移った後のように、どこにもフォーカスがない状態にする
+    func dropFocus() async throws {
+        window.makeFirstResponder(nil)
+        try await settle()
     }
 
     func press(_ key: Key) async throws {
