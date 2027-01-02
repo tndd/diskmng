@@ -77,20 +77,6 @@ func cellPath(_ rect: CGRect, depth: Int) -> Path {
          style: .continuous)
 }
 
-/// 枠の中に名前とサイズを書く。入らなければ省く
-func drawLabel(_ context: GraphicsContext, _ name: String, _ detail: String?, ink: Color,
-               in rect: CGRect) {
-    guard rect.width > 46, rect.height > 18 else { return }
-    var clipped = context
-    clipped.clip(to: Path(rect.insetBy(dx: 4, dy: 2)))
-    clipped.draw(Text(name).font(.caption).bold().foregroundStyle(ink),
-                 at: CGPoint(x: rect.minX + 8, y: rect.minY + 5), anchor: .topLeading)
-    if let detail, rect.height > 34 {
-        clipped.draw(Text(detail).font(.caption2).foregroundStyle(ink),
-                     at: CGPoint(x: rect.minX + 8, y: rect.minY + 20), anchor: .topLeading)
-    }
-}
-
 func rateText(_ perDay: Double?) -> String {
     guard let perDay else { return "—" }
     if abs(perDay) < 1_000_000 { return "±0" }

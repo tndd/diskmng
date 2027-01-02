@@ -97,6 +97,10 @@ final class AppModel {
     /// 表示中のフォルダ直下(ファイルも含む)
     private(set) var items: [Item] = []
     var selection = Set<String>()
+    /// 最後に選んだもの。選択から外れていれば使わない(selected で読む)
+    @ObservationIgnored private var anchor: String?
+    /// リストの並べ方
+    var listOrder = ListOrder.size
     /// 右の情報を出しているか
     var showsInspector = true {
         didSet { defaults.set(showsInspector, forKey: "inspector") }
@@ -274,6 +278,42 @@ final class AppModel {
         let next = Place.linked(next, from: current.path)
         if record { remember(Place(folder: current.path, columns: next)) }
         columns = next
+    }
+
+    /// 矢印キーと return の対象で、⇧ で選ぶ範囲の起点
+    var selected: String? {
+        if let anchor, selection.contains(anchor) { return anchor }
+        return selection.first
+    }
+
+    /// 1つだけを選ぶ
+    func pick(_ id: String) {
+        anchor = id
+        selection = [id]
+    }
+
+    /// ⌘クリックで、選ぶものを増やしたり減らしたりする
+    func toggleSelection(_ id: String) {
+        anchor = id
+        if selection.remove(id) == nil { selection.insert(id) }
+    }
+
+    /// folder の中身が今の画面に出ているか
+    func isShowing(_ folder: String) -> Bool {
+        current?.path == folder || mode == .list && columns.contains(folder)
+    }
+
+    /// 図とリストで共通の1回クリック。1つを選び直したら true。
+    /// ダブルクリックで中へ移った後にも動くので、folder がもう出ていなければ何もしない。
+    /// 選ぶと、見えていないのに消す対象になる
+    func click(_ id: String, in folder: String) -> Bool {
+        guard isShowing(folder) else { return false }
+        if NSEvent.modifierFlags.contains(.command) {
+            toggleSelection(id)
+            return false
+        }
+        pick(id)
+        return true
     }
 
     /// フォルダの中身。ファイルが多い時は、まず大きいものだけを返し、残りは裏で読む
