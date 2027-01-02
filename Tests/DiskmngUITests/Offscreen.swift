@@ -94,10 +94,10 @@ import SwiftUI
         return frame
     }
 
-    /// 名前を付けた枠の真ん中を押す。count が 2 ならダブルクリック
-    func click(_ name: String, count: Int = 1) async throws {
+    /// 名前を付けた枠の真ん中(offset だけずらした所)を押す。count が 2 ならダブルクリック
+    func click(_ name: String, count: Int = 1, offset: CGSize = .zero) async throws {
         let frame = try frame(name)
-        let point = NSPoint(x: frame.midX, y: host.bounds.height - frame.midY)
+        let point = NSPoint(x: frame.midX + offset.width, y: host.bounds.height - frame.midY - offset.height)
         guard host.bounds.contains(point), let target = host.hitTest(point) else {
             throw Failure(description: "\(name) は画面の外にあります: \(frame)")
         }
@@ -130,14 +130,27 @@ import SwiftUI
         }
     }
 
-    func press(_ key: Key) async throws {
+    private func event(_ key: Key) throws -> NSEvent {
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: key == .return ? [] : [.numericPad, .function],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: key.characters, charactersIgnoringModifiers: key.characters, isARepeat: false,
-            keyCode: key.rawValue) else { return }
-        window.sendEvent(event)
+            keyCode: key.rawValue) else { throw Failure(description: "キーを作れません") }
+        return event
+    }
+
+    func press(_ key: Key) async throws {
+        window.sendEvent(try event(key))
         try await settle()
+    }
+
+    /// キーを押してから描き終わるまでの時間(ミリ秒)
+    func time(_ key: Key) throws -> Double {
+        let event = try event(key), start = ContinuousClock.now
+        window.sendEvent(event)
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        return (ContinuousClock.now - start) / .milliseconds(1)
     }
 
     // MARK: - 画像

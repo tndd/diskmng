@@ -518,6 +518,7 @@ struct SunburstView: View {
             }
             .modifier(DiagramKeys(items: arcs.map { ($0.item.id, $0.depth) }))
         }
+        .probed("sunburst")
         .accessibilityLabel("サンバースト図")
     }
 }

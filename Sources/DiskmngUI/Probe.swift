@@ -6,6 +6,8 @@ import SwiftUI
     var frames: [String: CGRect] = [:]
     /// 列をつなぐ帯の形。縦の位置は帯の枠の上端から
     var bands: [String: Band] = [:]
+    /// 行を作ったフォルダ。作るたびに足す
+    var built: [String] = []
 
     struct Band: Equatable {
         var top, bottom, start, end: CGFloat
