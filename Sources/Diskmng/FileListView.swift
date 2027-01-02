@@ -48,6 +48,7 @@ struct FileListView: View {
     @State private var offsets: [String: CGFloat] = [:]
     /// ⇧ と矢印キーの起点
     @State private var cursor: String?
+    @State private var position = ScrollPosition(edge: .leading)
     @FocusState private var focused: Bool
 
     enum Order: String, CaseIterable { case size = "大きい順", rate = "増加順", modified = "新しい順", name = "名前順" }
@@ -111,8 +112,7 @@ struct FileListView: View {
             }
             .padding(.horizontal, 16).padding(.bottom, 10)
             GeometryReader { geometry in
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
+                ScrollView(.horizontal) {
                         HStack(alignment: .top, spacing: 0) {
                             ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
                                 view(column, index: index, columns: columns)
@@ -125,13 +125,14 @@ struct FileListView: View {
                         }
                         .padding(.horizontal, 16)
                     }
-                    .thinScroller(.horizontal)
-                    // 新しい列が並んでから送る。増えたのと同時に送ると、手前で止まる
-                    .task(id: columns.map(\.id)) {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        guard !Task.isCancelled, let last = columns.last?.id else { return }
-                        withAnimation(soft()) { proxy.scrollTo(last, anchor: .trailing) }
-                    }
+                .thinScroller(.horizontal)
+                .scrollPosition($position)
+                // 列が増える間は右端を保ち、伸びきってからもう一度合わせる
+                .defaultScrollAnchor(.trailing, for: .sizeChanges)
+                .task(id: columns.map(\.id)) {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(soft()) { position.scrollTo(edge: .trailing) }
                 }
             }
             BarSpace(section: .disk)
@@ -299,7 +300,7 @@ struct FileListView: View {
     }
 
     /// 矢印キーの今の位置。列の番号と、その中の番号
-    private func position(_ columns: [Column]) -> (column: Int, row: Int)? {
+    private func current(_ columns: [Column]) -> (column: Int, row: Int)? {
         for id in [cursor, model.selection.first].compactMap({ $0 }) where model.selection.contains(id) {
             for (index, column) in columns.enumerated() {
                 if let row = column.rows.firstIndex(where: { $0.id == id }) { return (index, row) }
@@ -317,7 +318,7 @@ struct FileListView: View {
 
     private func step(_ delta: Int) -> KeyPress.Result {
         let columns = columns
-        guard let now = position(columns) else {
+        guard let now = current(columns) else {
             guard let first = columns.first?.rows.first else { return .ignored }
             select(first, at: 0)
             return .handled
@@ -330,7 +331,7 @@ struct FileListView: View {
     /// → で、開いているフォルダの列へ移る
     private func enter() -> KeyPress.Result {
         let columns = columns
-        guard let now = position(columns), now.column + 1 < columns.count,
+        guard let now = current(columns), now.column + 1 < columns.count,
               let first = columns[now.column + 1].rows.first else { return .ignored }
         select(first, at: now.column + 1, record: true)
         return .handled
@@ -339,7 +340,7 @@ struct FileListView: View {
     /// ← で、親の列へ戻る。一番左の列なら上の階層へ
     private func leave() -> KeyPress.Result {
         let columns = columns
-        guard let now = position(columns), now.column > 0 else {
+        guard let now = current(columns), now.column > 0 else {
             model.goUp()
             cursor = model.selection.first
             return .handled
