@@ -422,6 +422,9 @@ struct TreemapView: View {
                 if case .active(let point) = phase {
                     hover.point = point
                     hover.update(cells)
+                } else {
+                    // 右クリックのメニューが対象を失わないように、図が替わるまで id は残す
+                    hover.point = nil
                 }
             }
             .onChange(of: key) { hover.update(cells) }
