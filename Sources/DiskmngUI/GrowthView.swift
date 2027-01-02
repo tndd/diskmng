@@ -44,18 +44,18 @@ struct GrowthView: View {
     private var key: Key { Key(tree: model.tree.map(ObjectIdentifier.init), span: span, visible: visible) }
 
     var body: some View {
+        VStack(spacing: 0) {
+        HeaderRow(section: .growth) {
+            PillPicker(selection: $span, options: GrowthSpan.allCases.map { ($0, $0.rawValue) })
+            if let since = data?.since {
+                Text("\(since.formatted(date: .numeric, time: .shortened)) から")
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            // 期間を変えた時は、前の図を見せたまま集め直す
+            if data != nil, visible, loaded != key { Orbit().transition(.opacity) }
+        }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 10) {
-                    PillPicker(selection: $span, options: GrowthSpan.allCases.map { ($0, $0.rawValue) })
-                    if let since = data?.since {
-                        Text("\(since.formatted(date: .numeric, time: .shortened)) から")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    // 期間を変えた時は、前の図を見せたまま集め直す
-                    if data != nil, visible, loaded != key { Orbit().transition(.opacity) }
-                    Spacer()
-                }
                 if let data {
                     GrowthBreakdown(places: data.places, note: data.interval.map { "この\(spanText($0))で増えた分" }
                                     ?? "直近7日に作られたファイルからの推定").rises(0)
@@ -67,9 +67,11 @@ struct GrowthView: View {
                 }
             }
             .frame(maxWidth: 820)
-            .padding([.horizontal, .top], 24)
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
             .frame(maxWidth: .infinity)
             BarSpace(section: .growth)
+        }
         }
         .task(id: key) {
             // 見えていない間は集めず、次に開いた時に集める

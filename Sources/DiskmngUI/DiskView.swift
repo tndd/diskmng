@@ -11,22 +11,25 @@ struct DiskView: View {
     @State private var card: CardAnchor?
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                breadcrumb
-                switch model.mode {
-                case .treemap: TreemapView(card: $card)
-                case .sunburst: SunburstView(card: $card)
-                case .list: FileListView()
-                }
-            }
-            if model.showsInspector {
-                Divider()
+        VStack(spacing: 0) {
+            // 上端の行は右の情報の上まで通す。右端に全体の操作が重なるため
+            breadcrumb
+            HStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    InspectorView(preview: $preview).frame(maxHeight: .infinity)
-                    InspectorActions()
+                    switch model.mode {
+                    case .treemap: TreemapView(card: $card)
+                    case .sunburst: SunburstView(card: $card)
+                    case .list: FileListView()
+                    }
                 }
-                .frame(width: 260)
+                if model.showsInspector {
+                    Divider()
+                    VStack(spacing: 0) {
+                        InspectorView(preview: $preview).frame(maxHeight: .infinity)
+                        InspectorActions()
+                    }
+                    .frame(width: 260)
+                }
             }
         }
         .onKeyPress(.space) {
@@ -127,7 +130,7 @@ struct DiskView: View {
 
     private var breadcrumb: some View {
         @Bindable var model = model
-        return HStack(spacing: 10) {
+        return HeaderRow(section: .disk) {
             PillPicker(selection: $model.mode, options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")])
             backButton
             pathBar
@@ -152,17 +155,17 @@ struct DiskView: View {
                 menuLabel("色: \(model.colorMode.rawValue)", symbol: "paintpalette")
             }
             .menuStyle(.borderlessButton).fixedSize()
-            // パスの末尾のフォルダの大きさ
-            Text(ByteFormat.string(chain.last?.size ?? 0)).monospacedDigit().bold().fixedSize()
+            // パスの末尾のフォルダの大きさ。右の情報を出している時は、そちらに同じ数字がある
+            if !model.showsInspector {
+                Text(ByteFormat.string(chain.last?.size ?? 0)).monospacedDigit().bold().fixedSize()
+            }
             Button { model.showsInspector.toggle() } label: {
                 Label("情報", systemImage: "sidebar.trailing").labelStyle(.iconOnly)
                     .frame(width: 28, height: 28).contentShape(Rectangle())
             }
             .buttonStyle(.borderless).help("右の情報を出すか隠す")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .onGeometryChange(for: Bool.self) { $0.size.width < 720 } action: { narrow = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 860 } action: { narrow = $0 }
     }
 
     /// 狭い時は記号だけにして、パスの場所を空ける

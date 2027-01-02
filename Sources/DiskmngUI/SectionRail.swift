@@ -15,7 +15,7 @@ struct SectionRail: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .padding(.top, 6)
+        .padding(.top, 38)
         .padding(.bottom, 10)
         .frame(width: Self.width)
         .frame(maxHeight: .infinity)
