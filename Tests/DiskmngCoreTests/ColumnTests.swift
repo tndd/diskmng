@@ -38,3 +38,10 @@ import Testing
     #expect(ColumnMetrics.shade(rank: 0) == 1)
     #expect(ColumnMetrics.shade(rank: 20) == 0.4)
 }
+
+@Test func columnsStayInParentChildOrder() {
+    #expect(Place.linked(["/Users", "/Users/x"], from: "/") == ["/Users", "/Users/x"])
+    #expect(Place.linked(["/Users/x"], from: "/Users/x") == [])
+    #expect(Place.linked(["/Users", "/Users", "/Users/x"], from: "/") == ["/Users"])
+    #expect(Place.linked(["/Library"], from: "/Users") == [])
+}
