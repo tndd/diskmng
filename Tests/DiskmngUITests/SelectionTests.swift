@@ -31,7 +31,8 @@ extension ScreenTests {
         #expect(model.selection.isEmpty)
     }
 
-    @Test func sunburstDoubleClickLeavesNothingChosen() async throws {
+    /// 円もマップと同じく1回で入る。ダブルクリックの2回目で、さらに奥へは進まない
+    @Test(arguments: [1, 2]) func sunburstClickOpens(count: Int) async throws {
         let (model, screen) = try await list()
         defer { screen.close() }
         model.mode = .sunburst
@@ -40,12 +41,14 @@ extension ScreenTests {
         let frame = try screen.frame("sunburst")
         let radius = (min(frame.width, frame.height) / 2 - 8) * 0.37
         let offset = CGSize(width: radius * 0.5, height: -radius * 0.86)
-        try await screen.click("sunburst", offset: offset)
-        #expect(model.selection.count == 1)
-        let target = try #require(model.selection.first)
-        try await screen.click("sunburst", count: 2, offset: offset)
-        #expect(model.current?.path == target)
+        try await screen.click("sunburst", offset: offset, modifiers: .command)
+        #expect(model.current?.path == Sample.root && model.selection == [first])
+        try await screen.click("sunburst", count: count, offset: offset)
+        #expect(model.current?.path == first)
         #expect(model.selection.isEmpty)
+        // 中央で上の階層へ
+        try await screen.click("sunburst")
+        #expect(model.current?.path == Sample.root)
     }
 
     @Test func returnOpensWhatIsSelected() async throws {

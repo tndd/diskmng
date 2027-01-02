@@ -13,7 +13,8 @@ struct MapFrame {
 
 /// クリック回数とメニューを開いた位置は、ポインタの移動履歴から推測せずイベントから取る。
 struct MapInput: NSViewRepresentable {
-    let frame: MapFrame
+    /// その点にある項目の番号
+    let index: (CGPoint) -> Int?
     let click: (Int, NSEvent.ModifierFlags) -> Void
     let menu: (Int) -> NSMenu?
 
@@ -35,7 +36,7 @@ struct MapInput: NSViewRepresentable {
                 return
             }
             let point = convert(event.locationInWindow, from: nil)
-            guard event.clickCount == 1, let input, let index = input.frame.index(at: point) else { return }
+            guard event.clickCount == 1, let input, let index = input.index(point) else { return }
             press = (input, index, event.modifierFlags)
         }
 
@@ -43,13 +44,13 @@ struct MapInput: NSViewRepresentable {
             defer { press = nil }
             let point = convert(event.locationInWindow, from: nil)
             // 押している間に図が動いても、押した枠を基準にする。別の枠へドラッグしたら取り消す。
-            guard let press, press.input.frame.index(at: point) == press.index else { return }
+            guard let press, press.input.index(point) == press.index else { return }
             press.input.click(press.index, press.flags)
         }
 
         override func menu(for event: NSEvent) -> NSMenu? {
             let point = convert(event.locationInWindow, from: nil)
-            guard let input, let index = input.frame.index(at: point) else { return nil }
+            guard let input, let index = input.index(point) else { return nil }
             return input.menu(index)
         }
     }

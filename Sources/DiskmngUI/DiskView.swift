@@ -354,7 +354,7 @@ struct TreemapView: View {
     }
 
     private func input(_ cells: [Cell], frame: MapFrame, folder: String) -> MapInput {
-        MapInput(frame: frame) { index, modifiers in
+        MapInput(index: { frame.index(at: $0) }) { index, modifiers in
             // クリックは NSView が受け取るので、DiagramKeys には届かない
             focused = true
             let item = cells[index].item
@@ -504,6 +504,30 @@ struct SunburstView: View {
         }
     }
 
+    /// 扇形を押すと、フォルダは中へ入り、それ以外は選ぶ。中央は上の階層へ
+    private func input(arcs: [Arc], size: CGSize, folder: String) -> MapInput {
+        // 中央の番号は arcs.count
+        MapInput(index: { point in
+            if let found = arcs.firstIndex(where: { $0.item.id == hit(point, arcs: arcs, size: size)?.item.id }) {
+                return found
+            }
+            let distance = hypot(point.x - size.width / 2, point.y - size.height / 2)
+            return distance < radii(0, radius: min(size.width, size.height) / 2 - 8).0 ? arcs.count : nil
+        }, click: { index, modifiers in
+            // クリックは NSView が受け取るので、DiagramKeys には届かない
+            focused = true
+            guard model.isShowing(folder) else { return }
+            guard index < arcs.count else { return model.goUp() }
+            let item = arcs[index].item
+            if model.click(item.id, in: folder, modifiers: modifiers), item.node != nil {
+                model.activate(item.id)
+            }
+        }, menu: { index in
+            guard model.isShowing(folder), index < arcs.count, arcs[index].item.kind != .rest else { return nil }
+            return NSHostingMenu(rootView: ItemMenu(paths: [arcs[index].item.path]).environment(model))
+        })
+    }
+
     private func draw(_ context: GraphicsContext, size: CGSize, arcs: [Arc], shapes: [Shape], settled: Bool) {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let radius = min(size.width, size.height) / 2 - 8
@@ -561,28 +585,15 @@ struct SunburstView: View {
                 try? await Task.sleep(for: .seconds(ShapeMotion<Key, Shape>.duration + 0.05))
                 if !Task.isCancelled { moving = false }
             }
+            .overlay { input(arcs: arcs, size: geometry.size, folder: folder ?? "").accessibilityHidden(true) }
+            .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case .active(let point) = phase {
                     hovered = hit(point, arcs: arcs, size: geometry.size)?.item.id
-                }
-            }
-            .onTapGesture(count: 2) { point in
-                if let arc = hit(point, arcs: arcs, size: geometry.size) { model.activate(arc.item.id) }
-            }
-            .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                guard let folder, model.isShowing(folder) else { return }
-                if let arc = hit(value.location, arcs: arcs, size: geometry.size) {
-                    _ = model.click(arc.item.id, in: folder)
                 } else {
-                    // 中央をクリックすると上の階層へ
-                    let dx = value.location.x - geometry.size.width / 2
-                    let dy = value.location.y - geometry.size.height / 2
-                    if sqrt(dx * dx + dy * dy) < (min(geometry.size.width, geometry.size.height) / 2 - 8) * 0.28 {
-                        model.goUp()
-                    }
+                    hovered = nil
                 }
-            })
-            .contextMenu { ItemMenu(paths: hovered.map { [$0] } ?? []) }
+            }
             .accessibilityChildren {
                 ForEach(arcs, id: \.item.id) { arc in
                     Button(model.spoken(arc.item)) {
