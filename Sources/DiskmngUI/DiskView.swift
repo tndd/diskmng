@@ -75,7 +75,23 @@ struct DiskView: View {
         }
     }
 
-    /// 「戻る」とパスを1つの枠にまとめる
+    /// よく押すので、パスの枠から離した横長のボタンにする。戻れない時も場所は残す
+    private var backButton: some View {
+        Button { withAnimation(soft()) { model.goBack() } } label: {
+            // 大きさはボタンの中で決める。外で決めると、記号の線の上しか押せない
+            Label("戻る", systemImage: "chevron.left").labelStyle(.iconOnly)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(model.canGoBack ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+                .frame(width: 64, height: 34)
+                .background(model.canGoBack ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.05)), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.canGoBack).help("戻る (⌘[)")
+        .probed("back")
+    }
+
+    /// パスの枠。「戻る」は枠の外の左に置く
     private var pathBar: some View {
         let chain = chain
         let crumbs = HStack(spacing: 4) {
@@ -96,16 +112,6 @@ struct DiskView: View {
         .lineLimit(1)
         .padding(.horizontal, 10)
         return HStack(spacing: 0) {
-            Button { withAnimation(soft()) { model.goBack() } } label: {
-                // 大きさはボタンの中で決める。外で決めると、記号の線の上しか押せない
-                Label("戻る", systemImage: "chevron.left").labelStyle(.iconOnly)
-                    .frame(width: 30, height: 28).contentShape(Rectangle())
-            }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.canGoBack ? .primary : .tertiary)
-                .disabled(!model.canGoBack).help("戻る (⌘[)")
-                .probed("back")
-            Divider().frame(height: 16)
             // 入りきらない時だけ横に送れるようにして、深い方を見せる
             ViewThatFits(in: .horizontal) {
                 crumbs.fixedSize()
@@ -114,7 +120,7 @@ struct DiskView: View {
                     .defaultScrollAnchor(.trailing)
             }
         }
-        .frame(height: 28)
+        .frame(height: 34)
         .background(.primary.opacity(0.05), in: Capsule())
         .clipShape(Capsule())
     }
@@ -123,6 +129,7 @@ struct DiskView: View {
         @Bindable var model = model
         return HStack(spacing: 10) {
             PillPicker(selection: $model.mode, options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")])
+            backButton
             pathBar
             Spacer()
             if model.mode == .list {
