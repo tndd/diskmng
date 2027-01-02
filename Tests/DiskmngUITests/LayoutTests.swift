@@ -84,4 +84,54 @@ extension ScreenTests {
         model.selection = [Sample.path("Movies")]
         #expect(model.selected == Sample.path("Movies"))
     }
+
+    @Test func mapUsesCurrentFrame() {
+        let parent = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let point = CGPoint(x: 50, y: 60)
+        let child = CGRect(x: 10, y: 40, width: 100, height: 100)
+        let moving = MapFrame(rects: [parent, child])
+        let shifted = MapFrame(rects: [parent, child.offsetBy(dx: 150, dy: 0)])
+        #expect(moving.index(at: point) == 1)
+        #expect(shifted.index(at: point) == 0)
+        #expect(moving.index(at: nil) == nil)
+        #expect(moving.index(at: CGPoint(x: -1, y: 5)) == nil)
+    }
+
+    @Test func mapMenuUsesClickLocationWithoutHover() async throws {
+        let (model, screen) = try await disk(.treemap)
+        defer { screen.close() }
+        let menu = try screen.contextMenu("treemap", at: CGPoint(x: 30, y: 10))
+        let index = try #require(menu.items.firstIndex { $0.title == "中へ移動" })
+        model.pick(Sample.path("Movies"))
+        menu.performActionForItem(at: index)
+        try await screen.settle()
+        #expect(model.current?.path == Sample.path("Developer"))
+    }
+
+    @Test func mapCommandClickThenReturn() async throws {
+        let (model, screen) = try await disk(.treemap)
+        defer { screen.close() }
+        let area = try screen.frame("treemap")
+        try await screen.click("treemap", offset: CGSize(width: -area.width / 2 + 30, height: -area.height / 2 + 10),
+                               modifiers: .command)
+        #expect(model.current?.path == Sample.root)
+        #expect(model.selection == [Sample.path("Developer")])
+        try await screen.press(.return)
+        #expect(model.current?.path == Sample.path("Developer"))
+    }
+
+    @Test func horizontalDragStopsAtColumnBoundary() async throws {
+        let (model, screen) = try await disk(.list)
+        defer { screen.close() }
+        let names = ["Developer", "Movies", "Developer", "Movies", "Developer"]
+        model.showColumns((1...names.count).map { Sample.root + "/" + names.prefix($0).joined(separator: "/") })
+        try await screen.settle()
+        let area = try screen.frame("columns")
+        let step = try screen.frame("column:" + Sample.root).width + 24
+        try await screen.drag("columns", from: CGPoint(x: area.width - 30, y: area.height - 3),
+                              by: CGSize(width: -area.width * 0.23, height: 0))
+        let pos = try screen.scroll("columns")
+        #expect(pos.x > 0 && pos.x < pos.maxX)
+        #expect(abs(pos.x - (pos.x / step).rounded() * step) < 2, "\(pos.x) / \(step)")
+    }
 }

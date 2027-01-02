@@ -230,8 +230,6 @@ struct TreemapView: View {
     /// 本体の body では読まない。読むと、マウスを動かすたびに図の全部を描き直す
     @State private var hover = Hover()
     @State private var cache = CellCache()
-    /// 最後に中へ入ったクリック。ダブルクリックの2回目で、さらに先のフォルダへ入らないようにする
-    @State private var entered: (point: CGPoint, time: Date)?
 
     /// 変わった時に図を動かすもの。ウィンドウの大きさは含めない
     private struct Key: Equatable {
@@ -267,14 +265,7 @@ struct TreemapView: View {
     }
 
     @Observable fileprivate final class Hover {
-        var id: String?
-        @ObservationIgnored var point: CGPoint?
-
-        /// 図が入れ替わったら、ポインタの下の枠を調べ直す。前の図の枠が右クリックの対象に残らないようにする
-        func update(_ cells: [Cell]) {
-            let now = point.flatMap { point in cells.last { $0.rect.contains(point) }?.item.id }
-            if id != now { id = now }
-        }
+        var point: CGPoint?
     }
 
     fileprivate struct Cell {
@@ -360,14 +351,18 @@ struct TreemapView: View {
         return result
     }
 
-    /// クリックしたフォルダの中へ入る。ファイルは選ぶだけ
-    private func click(at point: CGPoint, cells: [Cell], folder: String) {
-        if let last = entered, -last.time.timeIntervalSinceNow < NSEvent.doubleClickInterval,
-           hypot(point.x - last.point.x, point.y - last.point.y) < 6 { return }
-        guard let cell = cells.last(where: { $0.rect.contains(point) }),
-              model.click(cell.item.id, in: folder), cell.item.node != nil else { return }
-        entered = (point, Date())
-        model.activate(cell.item.id)
+    private func input(_ cells: [Cell], frame: MapFrame, folder: String) -> MapInput {
+        MapInput(frame: frame) { index, modifiers in
+            let item = cells[index].item
+            if model.click(item.id, in: folder, modifiers: modifiers), item.node != nil {
+                model.activate(item.id)
+            }
+        } menu: { index in
+            guard model.isShowing(folder) else { return nil }
+            let item = cells[index].item
+            guard item.kind != .rest else { return nil }
+            return NSHostingMenu(rootView: ItemMenu(paths: [item.path]).environment(model))
+        }
     }
 
     var body: some View {
@@ -376,13 +371,12 @@ struct TreemapView: View {
             let key = Key(tree: model.tree.map(ObjectIdentifier.init), folder: folder,
                           count: cells.count)
             TimelineView(.animation(paused: !moving)) { timeline in
-                Canvas { context, size in
-                    // 止まっている間の時計は進まないので、時刻は step の中で測る
-                    _ = timeline.date
-                    let step = motion.step(key, still: reduceMotion)
-                    let rects = shapes(cells, size: size, step: step, folder: folder)
-                    motion.drawn(Dictionary(zip(cells.map(\.item.id), rects), uniquingKeysWith: { a, _ in a }))
-                    for (cell, rect) in zip(cells, rects) {
+                let _ = timeline.date
+                let step = motion.step(key, still: reduceMotion)
+                let frame = MapFrame(rects: shapes(cells, size: geometry.size, step: step, folder: folder))
+                Canvas { context, _ in
+                    motion.drawn(Dictionary(zip(cells.map(\.item.id), frame.rects), uniquingKeysWith: { a, _ in a }))
+                    for (cell, rect) in zip(cells, frame.rects) {
                         let fill = cell.fill
                         var layer = context
                         // 新しく現れた枠は、広がりながら濃くする
@@ -399,8 +393,9 @@ struct TreemapView: View {
                     // 文字を組むのは遅いので、枠が変わった時に1回だけ組み、動かす間は使い回す
                     ForEach(cells.filter(\.hasLabel), id: \.item.id) { CellLabel(cell: $0).tag($0.item.id) }
                 }
+                .overlay { Marks(cells: cells, hover: hover, frame: frame) }
+                .overlay { input(cells, frame: frame, folder: folder).accessibilityHidden(true) }
             }
-            .overlay { Marks(cells: cells, hover: hover, motion: motion, moving: moving) }
             .task(id: key) {
                 // 動いている間だけ描き続ける
                 guard !reduceMotion else { return }
@@ -419,17 +414,9 @@ struct TreemapView: View {
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                if case .active(let point) = phase {
-                    hover.point = point
-                    hover.update(cells)
-                } else {
-                    // 右クリックのメニューが対象を失わないように、図が替わるまで id は残す
-                    hover.point = nil
-                }
+                if case .active(let point) = phase { hover.point = point }
+                else { hover.point = nil }
             }
-            .onChange(of: key) { hover.update(cells) }
-            .simultaneousGesture(SpatialTapGesture().onEnded { click(at: $0.location, cells: cells, folder: folder) })
-            .contextMenu { HoverMenu(hover: hover) }
             .probed("treemap")
             .modifier(DiagramKeys(items: cells.map { ($0.item.id, $0.depth) }))
         }
@@ -441,33 +428,23 @@ struct TreemapView: View {
     private struct Marks: View {
         let cells: [Cell]
         let hover: Hover
-        let motion: ShapeMotion<Key, CGRect>
-        let moving: Bool
+        let frame: MapFrame
         @Environment(AppModel.self) private var model
 
         var body: some View {
-            let selection = model.selection, hovered = hover.id
-            TimelineView(.animation(paused: !moving)) { timeline in
-                Canvas { context, _ in
-                    _ = timeline.date
-                    for cell in cells {
-                        let selected = selection.contains(cell.item.id)
-                        guard selected || hovered == cell.item.id else { continue }
-                        // 動いている間は、本体が最後に描いた位置に合わせる
-                        let rect = moving ? motion.last[cell.item.id] ?? cell.rect : cell.rect
-                        context.stroke(cellPath(rect, depth: cell.depth),
-                                       with: .color(.primary.opacity(selected ? 1 : 0.5)), lineWidth: selected ? 3 : 1.5)
-                    }
+            let selection = model.selection, hovered = frame.index(at: hover.point)
+            Canvas { context, _ in
+                for index in cells.indices {
+                    let cell = cells[index]
+                    let selected = selection.contains(cell.item.id)
+                    guard selected || hovered == index else { continue }
+                    context.stroke(cellPath(frame.rects[index], depth: cell.depth),
+                                   with: .color(.primary.opacity(selected ? 1 : 0.5)), lineWidth: selected ? 3 : 1.5)
                 }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-    }
-
-    private struct HoverMenu: View {
-        let hover: Hover
-        var body: some View { ItemMenu(paths: hover.id.map { [$0] } ?? []) }
     }
 }
 

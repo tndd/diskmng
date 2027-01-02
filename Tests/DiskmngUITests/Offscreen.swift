@@ -95,7 +95,8 @@ import SwiftUI
     }
 
     /// 名前を付けた枠の真ん中(offset だけずらした所)を押す。count が 2 ならダブルクリック
-    func click(_ name: String, count: Int = 1, offset: CGSize = .zero) async throws {
+    func click(_ name: String, count: Int = 1, offset: CGSize = .zero,
+               modifiers: NSEvent.ModifierFlags = []) async throws {
         let frame = try frame(name)
         let point = NSPoint(x: frame.midX + offset.width, y: host.bounds.height - frame.midY - offset.height)
         guard host.bounds.contains(point), let target = host.hitTest(point) else {
@@ -106,13 +107,26 @@ import SwiftUI
             if number > 1 { try await Task.sleep(for: .milliseconds(120)) }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guard let event = NSEvent.mouseEvent(
-                    with: type, location: point, modifierFlags: [],
+                    with: type, location: point, modifierFlags: modifiers,
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: number, clickCount: number, pressure: 1) else { continue }
                 if type == .leftMouseDown { target.mouseDown(with: event) } else { target.mouseUp(with: event) }
             }
         }
         try await settle()
+    }
+
+    func contextMenu(_ name: String, at start: CGPoint) throws -> NSMenu {
+        let frame = try frame(name)
+        let point = NSPoint(x: frame.minX + start.x, y: host.bounds.height - frame.minY - start.y)
+        guard let target = host.hitTest(point),
+              let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil,
+                                             eventNumber: 1, clickCount: 1, pressure: 1),
+              let menu = target.menu(for: event) else { throw Failure(description: "メニューがありません") }
+        menu.update()
+        return menu
     }
 
     /// 枠の中の点(左上から)をつかみ、縦と横に by だけ動かして離す
