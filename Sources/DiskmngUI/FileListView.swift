@@ -131,6 +131,7 @@ struct FileListView: View {
                         }
                         .padding(.horizontal, 16)
                     }
+                .probed("columns")
                 .thinScroller(.horizontal)
                 .scrollPosition($position)
                 // 列が増える間は右端を保ち、伸びきってからもう一度合わせる
@@ -165,6 +166,7 @@ struct FileListView: View {
                 LazyVStack(spacing: Self.spacing) {
                     ForEach(column.rows) { row in
                         line(row, column: column, linked: row.id == column.opened)
+                            .probed("row:" + row.id)
                             .id(row.id)
                             .onTapGesture { click(row, at: index, in: columns) }
                             .simultaneousGesture(TapGesture(count: 2).onEnded {
@@ -179,6 +181,7 @@ struct FileListView: View {
                 }
                 .padding(.vertical, Self.inset)
             }
+            .probed("column:" + column.id)
             .thinScroller(.vertical)
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top }
                 action: { _, offset in offsets.byColumn[column.id] = offset }
@@ -242,6 +245,7 @@ struct FileListView: View {
         let next: Column
         let height: CGFloat
         let offsets: Offsets
+        @Environment(\.probe) private var probe
 
         var body: some View {
             if let opened = column.opened, let frame = column.frame(of: opened),
@@ -250,10 +254,14 @@ struct FileListView: View {
                 let top = min(height - 3, max(0, frame.top - offset))
                 let bottom = max(top + 3, min(height, frame.top + frame.height - offset))
                 let end = max(bottom - top, min(height, next.contentHeight - nextOffset))
-                Link(top: top, bottom: bottom, start: max(0, FileListView.inset - nextOffset), end: end)
+                let band = ViewProbe.Band(top: top, bottom: bottom,
+                                          start: max(0, FileListView.inset - nextOffset), end: end)
+                Link(top: band.top, bottom: band.bottom, start: band.start, end: band.end)
                     .fill(row.color.opacity(0.24))
                     .frame(width: FileListView.linkWidth, height: height)
                     .accessibilityHidden(true)
+                    .probed("band:" + column.id)
+                    .onChange(of: band, initial: true) { probe?.bands[column.id] = band }
             } else {
                 Color.clear.frame(width: FileListView.linkWidth)
             }

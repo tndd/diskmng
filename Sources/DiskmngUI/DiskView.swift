@@ -45,6 +45,7 @@ struct DiskView: View {
             Button("戻る", systemImage: "chevron.left") { withAnimation(soft()) { model.goBack() } }
                 .labelStyle(.iconOnly).buttonStyle(PillStyle())
                 .disabled(!model.canGoBack).help("戻る (⌘[)")
+                .probed("back")
             PillPicker(selection: $model.mode, options: [(.treemap, "マップ"), (.sunburst, "円"), (.list, "リスト")])
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
