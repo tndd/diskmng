@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor @Observable
 final class AppLibrary {
     /// 測るのに時間がかかるので記録し、次に起動した時はその値から出す
-    private(set) var apps: [AppInfo] = []
+    var apps: [AppInfo] = []
     /// 関連するデータの大きさ
     private(set) var data: [String: Int64] = [:]
     private(set) var isLoading = false
@@ -24,9 +24,11 @@ final class AppLibrary {
             if showsLeftovers { Task { await loadLeftovers() } }
         }
     }
-    /// 起動してから一覧を作り直したか
-    @ObservationIgnored private var isFresh = false
-    @ObservationIgnored private let defaults = UserDefaults.standard
+    /// 起動してから一覧を作り直したか。テストでは、見本を置いてから true にして実機を調べさせない
+    @ObservationIgnored var isFresh = false
+    @ObservationIgnored private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) { self.defaults = defaults }
 
     private struct Record: Codable {
         var apps: [AppInfo]

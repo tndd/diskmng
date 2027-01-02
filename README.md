@@ -30,6 +30,14 @@ macOS 向けのディスク把握・削除ユーティリティ(名前は仮)。
 ./scripts/test.sh
 ```
 
+`Tests/DiskmngUITests` は、固定の見本データで画面を画面外のウィンドウに描き、クリック、矢印キー、スクロールの後の状態(列の並び、横の位置、帯の位置)を調べます。アプリは前面に出ず、マウスも動きません。1分弱かかるので CI では飛ばします。画面だけを回すなら次のとおりで、画像は `.build/ui-snapshots` に出ます。
+
+```bash
+./scripts/test.sh --filter ScreenTests
+```
+
+⌘ や ⇧ を押しながらのクリック、右クリックのメニュー、ポインタを乗せた時の表示は調べられません。
+
 ```bash
 swift run -c release diskmng-cli scan ~/Library
 ```

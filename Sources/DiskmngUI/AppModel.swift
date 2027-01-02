@@ -39,16 +39,16 @@ enum ColorMode: String, CaseIterable, Identifiable {
 /// 画面に出す状態。走査は AppModel+Scan、削除は AppModel+Removal、アプリは AppLibrary に分ける
 @MainActor @Observable
 final class AppModel {
-    var theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .standard {
+    var theme = Theme.standard {
         didSet { defaults.set(theme.rawValue, forKey: "theme") }
     }
-    var appearance = Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system {
+    var appearance = Appearance.system {
         didSet {
             defaults.set(appearance.rawValue, forKey: "appearance")
             appearance.apply()
         }
     }
-    var scanOnLaunch = UserDefaults.standard.bool(forKey: "scanOnLaunch") {
+    var scanOnLaunch = false {
         didSet { defaults.set(scanOnLaunch, forKey: "scanOnLaunch") }
     }
 
@@ -76,7 +76,7 @@ final class AppModel {
     var largeFiles: [LargeFile]?
     var fileFilter = FileFilter()
     var fileSelection = Set<String>()
-    let library = AppLibrary()
+    let library: AppLibrary
 
     // MARK: 走査の途中
 
@@ -96,7 +96,7 @@ final class AppModel {
     private(set) var items: [Item] = []
     var selection = Set<String>()
     /// 右の情報を出しているか
-    var showsInspector = UserDefaults.standard.object(forKey: "inspector") as? Bool ?? true {
+    var showsInspector = true {
         didSet { defaults.set(showsInspector, forKey: "inspector") }
     }
     /// リストで、一番左の列(current)から順に開いたフォルダ
@@ -120,7 +120,7 @@ final class AppModel {
     /// 中身が変わっていたので止めた項目。確認が取れたら削除する
     var changed: (items: [CartItem], permanently: Bool)?
     /// ゴミ箱の中身の大きさ。読めない場合は nil
-    var trashSize = UserDefaults.standard.object(forKey: "trashSize") as? Int64 {
+    var trashSize: Int64? {
         didSet { defaults.set(trashSize, forKey: "trashSize") }
     }
     var confirmsEmptying = false
@@ -132,13 +132,22 @@ final class AppModel {
     let rules = SafetyRules()
     let store: Store?
     let engine: Engine?
-    @ObservationIgnored let defaults = UserDefaults.standard
+    @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let colors: FolderPalette
 
-    init() {
-        store = try? Store()
+    /// テストでは、記録を持たず、設定をメモリの上だけに置く
+    init(defaults: UserDefaults = .standard, store: Store? = try? Store()) {
+        self.defaults = defaults
+        self.store = store
         engine = store.map { Engine(store: $0) }
-        colors = FolderPalette(home: rules.home)
+        colors = FolderPalette(home: rules.home, defaults: defaults)
+        library = AppLibrary(defaults: defaults)
+        // 保存した値を読むだけなので didSet を通さない(外観の適用は start で行う)
+        _theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .standard
+        _appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        _scanOnLaunch = defaults.bool(forKey: "scanOnLaunch")
+        _showsInspector = defaults.object(forKey: "inspector") as? Bool ?? true
+        _trashSize = defaults.object(forKey: "trashSize") as? Int64
         Listing.disableMaterialization()
     }
 

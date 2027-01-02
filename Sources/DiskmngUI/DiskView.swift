@@ -80,6 +80,7 @@ struct DiskView: View {
                 .frame(width: 30, height: 28).contentShape(Rectangle())
                 .foregroundStyle(model.canGoBack ? .primary : .tertiary)
                 .disabled(!model.canGoBack).help("戻る (⌘[)")
+                .probed("back")
             Divider().frame(height: 16)
             // 入りきらない時だけ横に送れるようにして、深い方を見せる
             ViewThatFits(in: .horizontal) {

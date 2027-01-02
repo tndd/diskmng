@@ -6,13 +6,14 @@ import Foundation
     /// 色の並びを変えた場合は名前も変えて、割り当て直す
     private static let key = "folderColors.2"
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
     private let home: String
     private var root = "/"
     private var colors: [String: Int]
 
-    init(home: String) {
+    init(home: String, defaults: UserDefaults) {
         self.home = home
+        self.defaults = defaults
         colors = defaults.dictionary(forKey: Self.key) as? [String: Int] ?? [:]
     }
 

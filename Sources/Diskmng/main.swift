@@ -1,0 +1,3 @@
+import DiskmngUI
+
+Launcher.main()
