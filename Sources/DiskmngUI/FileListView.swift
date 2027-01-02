@@ -67,7 +67,8 @@ struct FileListView: View {
         }
     }
 
-    private func rows(_ items: [Item]) -> [Row] {
+    /// hue は2列目以降で、一番左の列で開いているフォルダ。中のフォルダはその色を引き継ぐ
+    private func rows(_ items: [Item], hue: String?) -> [Row] {
         var shown = Array(items.prefix(Self.limit))
         if items.count > Self.limit, let first = items.first {
             let rest = items.dropFirst(Self.limit)
@@ -81,12 +82,15 @@ struct FileListView: View {
         // 場所で色分けする時は、同じ色のフォルダを大きさの順に薄くして見分ける。
         // 安全度と増加は色そのものに意味があるので、濃さを変えない
         let shaded = model.colorMode == .branch
-        let keys = shown.map { shaded && $0.kind == .folder ? model.colors.index($0.path) : -1 }
+        let keys = shown.map { shaded && $0.kind == .folder ? model.colors.index(hue ?? $0.path) : -1 }
         let ranks = ColumnMetrics.ranks(colors: keys, sizes: sizes)
         return shown.indices.map { index in
             let item = shown[index]
             var color = model.fill(for: item, depth: 0).mark
-            if keys[index] >= 0 { color = color.opacity(ColumnMetrics.shade(rank: ranks[index])) }
+            if keys[index] >= 0 {
+                if let hue { color = Palette.branch(model.colors.index(hue), theme: model.theme, depth: 0).mark }
+                color = color.opacity(ColumnMetrics.shade(rank: ranks[index]))
+            }
             return Row(item: item, share: shares[index],
                        height: ColumnMetrics.height(share: shares[index]), color: color)
         }
@@ -102,7 +106,8 @@ struct FileListView: View {
         }
         for (index, folder) in folders.enumerated() {
             let items = index == 0 ? model.items : model.contents(of: folder)
-            result.append(Column(folder: folder, id: folder.path, rows: rows(items),
+            let hue = index == 0 ? nil : folders[1].path
+            result.append(Column(folder: folder, id: folder.path, rows: rows(items, hue: hue),
                                  opened: index + 1 < folders.count ? folders[index + 1].path : nil))
         }
         return result
@@ -208,12 +213,13 @@ struct FileListView: View {
         let safety = row.item.kind == .rest ? Safety.unknown : model.verdict(row.item.path).level
         let rate = model.report.perDay(row.item.path) ?? 0
         let radius: CGFloat = 5
+        let strip: CGFloat = linked || selected ? 9 : 6
+        // 行の地は左の柱の中心まで潜り込ませて、丸みどうしの間に隙間を作らない。
         // 次の列につながる行は、帯と切れ目なく見えるように右の角を丸めない
-        let shape = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius,
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
                                            bottomTrailingRadius: linked ? 0 : radius,
                                            topTrailingRadius: linked ? 0 : radius, style: .continuous)
-        return HStack(spacing: 0) {
-            Capsule().fill(row.color).frame(width: linked || selected ? 9 : 6)
+        return ZStack(alignment: .leading) {
             HStack(spacing: 5) {
                 Text(row.item.name).lineLimit(1).truncationMode(.middle)
                     .fontWeight(linked || selected ? .medium : .regular)
@@ -232,9 +238,13 @@ struct FileListView: View {
                     .foregroundStyle(.tertiary).opacity(row.item.node == nil ? 0 : 1)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 6)
+            .padding(.leading, strip / 2 + 6).padding(.trailing, 6)
             .frame(maxHeight: .infinity)
-            .background { row.color.opacity(0.18).scaleEffect(x: row.share, anchor: .leading) }
+            // 棒の長さは柱の右端から測る
+            .background {
+                row.color.opacity(0.18).scaleEffect(x: row.share, anchor: .leading).padding(.leading, strip / 2)
+            }
+            .background(alignment: .leading) { row.color.opacity(0.18).frame(width: strip / 2) }
             .background {
                 if linked { row.color.opacity(0.22) }
                 if selected { Rectangle().fill(.tint.opacity(0.18)) }
@@ -243,6 +253,11 @@ struct FileListView: View {
             .overlay {
                 if selected { shape.strokeBorder(.tint.opacity(focused ? 0.8 : 0.5), lineWidth: 1.5) }
             }
+            .padding(.leading, strip / 2)
+            // 柱の色は薄いことがあるので、下に潜った地が透けないようにする
+            Capsule().fill(row.color)
+                .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+                .frame(width: strip)
         }
         .frame(height: row.height)
         .contentShape(Rectangle())

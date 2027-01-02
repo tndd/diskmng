@@ -265,6 +265,7 @@ final class AppModel {
     /// リストで開くフォルダの並びを変える。矢印キーで隣へ移るだけの時は、履歴に残さない
     func showColumns(_ next: [String], record: Bool = true) {
         guard let current else { return }
+        let next = Place.linked(next, from: current.path)
         if record { remember(Place(folder: current.path, columns: next)) }
         columns = next
     }

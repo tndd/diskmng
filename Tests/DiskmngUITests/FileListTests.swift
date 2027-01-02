@@ -123,9 +123,8 @@ import Testing
         try await screen.click("row:" + second, count: 2)
         #expect(model.current?.path == second)
         try screen.snapshot("list-double-click")
-        // 2回目のクリックでも1回押しが動き、入ったフォルダ自身が右の列にもう一度出る
-        withKnownIssue("ダブルクリックの後に同じ中身の列が2つ並ぶ") {
-            #expect(model.columns.isEmpty)
-        }
+        // 2回目のクリックでも1回押しが動くが、入ったフォルダ自身は右の列に足さない
+        #expect(model.columns.isEmpty)
+        #expect(screen.probe.bands[second] == nil && screen.probe.frames["band:" + second] == nil)
     }
 }

@@ -1,3 +1,5 @@
+import Foundation
+
 /// 「ディスク」の画面で見ている場所。folder は一番左の列、columns はそこから順に開いたフォルダ
 public struct Place: Equatable, Sendable {
     public var folder: String
@@ -6,6 +8,16 @@ public struct Place: Equatable, Sendable {
     public init(folder: String, columns: [String] = []) {
         self.folder = folder
         self.columns = columns
+    }
+
+    /// 列のうち、folder から親子の順につながっている分。ダブルクリックでは、そのフォルダを左端の列にした後で
+    /// 1回クリックの処理も走り、同じフォルダがもう一度足されるので、それを除く
+    public static func linked(_ columns: [String], from folder: String) -> [String] {
+        var parent = folder
+        return Array(columns.prefix { path in
+            defer { parent = path }
+            return path != parent && (path as NSString).deletingLastPathComponent == parent
+        })
     }
 }
 
