@@ -16,18 +16,6 @@ struct FileListView: View {
         return max(190, (space / count - linkWidth).rounded(.down))
     }
 
-    /// 横送りを列の境目で止める
-    private struct ColumnSnap: ScrollTargetBehavior {
-        let step: CGFloat
-
-        func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-            let end = max(0, context.contentSize.width - context.containerSize.width)
-            // 端まで送ろうとした時は、端数を残さない
-            let x = target.rect.minX >= end - 1 ? end : (target.rect.minX / step).rounded() * step
-            target.rect.origin.x = min(end, max(0, x))
-        }
-    }
-
     @Environment(AppModel.self) private var model
     /// 列ごとの縦のスクロール位置。読むのは帯だけにする
     @State private var offsets = Offsets()
@@ -72,6 +60,8 @@ struct FileListView: View {
                                     .equatable()
                                     .frame(width: width)
                                     .transition(.opacity.combined(with: .offset(x: -12)))
+                                    // 列の右の余白に出すスクロールバーを、帯より手前にする
+                                    .zIndex(1)
                                 if index + 1 < columns.count {
                                     LinkView(column: column, next: columns[index + 1], opened: columns[index + 1].id,
                                              height: geometry.size.height, offsets: offsets)
@@ -85,8 +75,8 @@ struct FileListView: View {
                         .padding(.horizontal, Self.margin)
                     }
                 .probed("columns")
-                .thinScroller(.horizontal, position: $position)
-                .scrollTargetBehavior(ColumnSnap(step: width + Self.linkWidth))
+                // 横送りは列の境目で止める
+                .thinScroller(.horizontal, position: $position, step: width + Self.linkWidth)
                 // 列が増える間は右端を保ち、伸びきってからもう一度合わせる
                 .defaultScrollAnchor(.trailing, for: .sizeChanges)
                 .task(id: columns.map(\.id)) {
@@ -95,7 +85,8 @@ struct FileListView: View {
                     withAnimation(soft()) { position.scrollTo(edge: .trailing) }
                 }
             }
-            BarSpace(section: .disk)
+            // 横のスクロールバーは、この余白に出る
+            BarSpace(section: .disk).allowsHitTesting(false)
         }
         .focusable()
         .focused($focused)
