@@ -98,9 +98,6 @@ private struct ViewCommands: View {
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
         }
         Divider()
-        Button("戻る") { model.goBack() }
-            .keyboardShortcut("[")
-            .disabled(model.section != .disk || !model.canGoBack)
         Button("上の階層へ") { model.goUp() }.keyboardShortcut(.upArrow)
     }
 }
