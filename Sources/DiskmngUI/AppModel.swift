@@ -4,11 +4,41 @@ import Observation
 import SwiftUI
 
 enum Section: String, CaseIterable, Identifiable {
-    case overview = "概要", disk = "ディスク", files = "大きなファイル", apps = "アプリ", growth = "増加"
+    case overview = "概要", disk = "ディスク", files = "大きなファイル", apps = "アプリ", growth = "増加", settings = "設定"
     var id: String { rawValue }
     /// 左の細い柱に出す短い名前
     var short: String {
         self == .files ? "ファイル" : rawValue
+    }
+}
+
+/// 起動時に開く画面の選択肢
+enum StartSection: String, CaseIterable, Identifiable {
+    case overview, disk, files, apps, growth, last
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .overview: "概要"
+        case .disk: "ディスク"
+        case .files: "大きなファイル"
+        case .apps: "アプリ"
+        case .growth: "増加"
+        case .last: "前回閉じた画面"
+        }
+    }
+}
+
+/// 起動時のデフォルトスキャン先
+enum DefaultScanTarget: String, CaseIterable, Identifiable {
+    case last, dataVolume, home, custom
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .last: "前回と同じ場所"
+        case .dataVolume: "ディスク全体"
+        case .home: "ホーム"
+        case .custom: "指定したフォルダ"
+        }
     }
 }
 
@@ -51,11 +81,43 @@ final class AppModel {
     var scanOnLaunch = false {
         didSet { defaults.set(scanOnLaunch, forKey: "scanOnLaunch") }
     }
+    var startSection = StartSection.overview {
+        didSet { defaults.set(startSection.rawValue, forKey: "startSection") }
+    }
+    var defaultScanTarget = DefaultScanTarget.last {
+        didSet { defaults.set(defaultScanTarget.rawValue, forKey: "defaultScanTarget") }
+    }
+    var customScanRoot: String? {
+        didSet { defaults.set(customScanRoot, forKey: "customScanRoot") }
+    }
+
+    // MARK: 画面ごとの表示の初期値。画面で選び直した分は、その起動の間だけ効く
+
+    var defaultMode = ViewMode.treemap {
+        didSet { defaults.set(defaultMode.rawValue, forKey: "defaultMode"); mode = defaultMode }
+    }
+    var defaultFileOrder = FileFilter.Order.size {
+        didSet { defaults.set(defaultFileOrder.rawValue, forKey: "defaultFileOrder"); fileFilter.order = defaultFileOrder }
+    }
+    var defaultAppOrder = AppsView.Order.size {
+        didSet { defaults.set(defaultAppOrder.rawValue, forKey: "defaultAppOrder"); appOrder = defaultAppOrder }
+    }
+    var defaultGrowthSpan = GrowthSpan.week {
+        didSet { defaults.set(defaultGrowthSpan.rawValue, forKey: "defaultGrowthSpan"); growthSpan = defaultGrowthSpan }
+    }
 
     // MARK: 表示
 
-    var section: Section = .overview
+    var section: Section = .overview {
+        didSet {
+            if section != .settings {
+                defaults.set(section.rawValue, forKey: "lastSection")
+            }
+        }
+    }
     var mode: ViewMode = .treemap
+    var appOrder = AppsView.Order.size
+    var growthSpan = GrowthSpan.week
     var colorMode: ColorMode = .branch
     /// ⌘K の検索を開いているか
     var isSearching = false
@@ -156,6 +218,17 @@ final class AppModel {
         _theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .standard
         _appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
         _scanOnLaunch = defaults.bool(forKey: "scanOnLaunch")
+        _startSection = StartSection(rawValue: defaults.string(forKey: "startSection") ?? "") ?? .overview
+        _defaultScanTarget = DefaultScanTarget(rawValue: defaults.string(forKey: "defaultScanTarget") ?? "") ?? .last
+        _customScanRoot = defaults.string(forKey: "customScanRoot")
+        _defaultMode = ViewMode(rawValue: defaults.string(forKey: "defaultMode") ?? "") ?? .treemap
+        _defaultFileOrder = FileFilter.Order(rawValue: defaults.string(forKey: "defaultFileOrder") ?? "") ?? .size
+        _defaultAppOrder = AppsView.Order(rawValue: defaults.string(forKey: "defaultAppOrder") ?? "") ?? .size
+        _defaultGrowthSpan = GrowthSpan(rawValue: defaults.string(forKey: "defaultGrowthSpan") ?? "") ?? .week
+        _mode = defaultMode
+        _fileFilter = FileFilter(order: defaultFileOrder)
+        _appOrder = defaultAppOrder
+        _growthSpan = defaultGrowthSpan
         _showsInspector = defaults.object(forKey: "inspector") as? Bool ?? true
         _trashSize = defaults.object(forKey: "trashSize") as? Int64
         Listing.disableMaterialization()

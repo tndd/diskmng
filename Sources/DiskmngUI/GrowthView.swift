@@ -34,7 +34,7 @@ struct GrowthView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.isScreenVisible) private var visible
-    @State private var span = GrowthSpan.week
+    private var span: GrowthSpan { model.growthSpan }
     @State private var data: GrowthData?
     /// 今の data を集めた時の条件
     @State private var loaded: Key?
@@ -46,7 +46,7 @@ struct GrowthView: View {
     var body: some View {
         VStack(spacing: 0) {
         HeaderRow(section: .growth) {
-            PillPicker(selection: $span, options: GrowthSpan.allCases.map { ($0, $0.rawValue) })
+            PillPicker(selection: Bindable(model).growthSpan, options: GrowthSpan.allCases.map { ($0, $0.rawValue) })
             if let since = data?.since {
                 Text("\(since.formatted(date: .numeric, time: .shortened)) から")
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)

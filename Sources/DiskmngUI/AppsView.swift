@@ -6,7 +6,6 @@ struct AppsView: View {
     enum Order: String, CaseIterable { case size = "大きい順", used = "眠っている順", name = "名前順" }
 
     @Environment(AppModel.self) private var model
-    @State private var order = Order.size
     @State private var search = ""
     @State private var sleepingOnly = false
     @State private var showSystem = false
@@ -24,7 +23,7 @@ struct AppsView: View {
                 Spacer()
                 if library.isLoading || library.showsLeftovers && library.leftovers == nil { Orbit() }
                 if !library.showsLeftovers {
-                    PillPicker(selection: $order, options: Order.allCases.map { ($0, $0.rawValue) })
+                    PillPicker(selection: Bindable(model).appOrder, options: Order.allCases.map { ($0, $0.rawValue) })
                 }
             }
             if !library.showsLeftovers {
@@ -63,7 +62,7 @@ struct AppsView: View {
         let apps = visible.filter {
             (!sleepingOnly || isSleeping($0)) && (search.isEmpty || $0.name.localizedStandardContains(search))
         }
-        return switch order {
+        return switch model.appOrder {
         case .size: apps.sorted { library.total($0) > library.total($1) }
         case .used: apps.sorted { ($0.lastUsed ?? .distantFuture) < ($1.lastUsed ?? .distantFuture) }
         case .name: apps.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

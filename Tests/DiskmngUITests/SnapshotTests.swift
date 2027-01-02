@@ -13,6 +13,21 @@ extension ScreenTests {
         #expect(model.theme == .spaceGray && !model.showsInspector && model.trashSize == 7)
     }
 
+    @Test func screenDefaultsAreSavedAndApplied() {
+        let defaults = MemoryDefaults(suiteName: nil)!
+        let model = AppModel(defaults: defaults, store: nil)
+        model.defaultMode = .list
+        model.defaultFileOrder = .old
+        model.defaultAppOrder = .name
+        model.defaultGrowthSpan = .month
+        #expect(model.mode == .list && model.appOrder == .name)
+        model.mode = .sunburst
+
+        let next = AppModel(defaults: defaults, store: nil)
+        #expect(next.mode == .list && next.fileFilter.order == .old)
+        #expect(next.appOrder == .name && next.growthSpan == .month)
+    }
+
     /// 主要な画面を画像にする。見た目は .build/ui-snapshots を開いて確かめる
     @Test func mainScreens() async throws {
         let model = Sample.model()
@@ -35,7 +50,7 @@ extension ScreenTests {
         let screen = try await Offscreen(RootView(), model: model, width: 1100, height: 720)
         defer { screen.close() }
         for (name, section) in [("overview", Section.overview), ("files", .files), ("apps", .apps),
-                                ("growth", .growth)] {
+                                ("growth", .growth), ("settings", .settings)] {
             model.section = section
             try await screen.settle()
             try await Task.sleep(for: .seconds(1))

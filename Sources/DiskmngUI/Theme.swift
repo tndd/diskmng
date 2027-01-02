@@ -3,39 +3,44 @@ import SwiftUI
 
 /// アプリ全体の配色。図の色、強調色、サイドバーのアイコンに使う
 enum Theme: String, CaseIterable, Identifiable {
-    case standard, vivid, spaceGray, ocean, sunset
+    case standard, indigo, dusk, mineral, spaceGray, sunset
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .standard: "スタンダード"
-        case .vivid: "ビビッド"
+        case .indigo: "藍"
+        case .dusk: "すみれ"
+        case .mineral: "青磁"
         case .spaceGray: "スペースグレイ"
-        case .ocean: "オーシャン"
         case .sunset: "サンセット"
         }
     }
 
     /// 図の色。大きいフォルダから順に割り当てるので、先頭が一番大きいフォルダの色になる。
-    /// 割り当ては番号で保存しているので、数はどのテーマでも同じにする
+    /// 割り当ては番号で保存しているので、数はどのテーマでも同じにする。
+    /// どれも鉱物の顔料くらいの弱い色合いにする
     var branches: [Int] {
         switch self {
         // 鉱物の色: 藍銅鉱、孔雀石、黄土、辰砂と、その明るい色。アプリアイコンの輪も同じ並び
         case .standard: [0x4558B0, 0x3F9C8A, 0xDFB268, 0x9E4147, 0x8AA2E4, 0xB2DDCB, 0xD9A0B4]
-        // 6色と灰色
-        case .vivid: [0x3A86FF, 0x5FD068, 0xF9BB2D, 0xF0506A, 0x6460E6, 0x7CC4E0, 0x8E96A3]
-        case .spaceGray: [0x4E5058, 0x0A7AE6, 0x1FA33C, 0xD97F00, 0xA64FD0, 0xDE473F, 0xB89B00]
-        case .ocean: [0x1565C0, 0x00838F, 0x26A69A, 0x5C6BC0, 0x4FC3F7, 0x80CBC4, 0x9FA8DA]
-        case .sunset: [0xD8436B, 0xF0803C, 0xF6B73C, 0x8E4EC6, 0xF29CB0, 0xF7B98B, 0xC3A1E0]
+        case .indigo: [0x5F6DBC, 0x77BCC4, 0xA87FBE, 0x2F3A72, 0x8FB4DC, 0xCDB8DF, 0x2E6B7E]
+        case .dusk: [0x5A4A8C, 0xC0637F, 0xE2AC8A, 0x5B88B5, 0xA995C9, 0xDDB3C0, 0xA8C0DC]
+        case .mineral: [0x3E8E86, 0xC98B4A, 0x6E7FB0, 0xB0655C, 0x8FB8A8, 0xD9B98A, 0xA3ADC9]
+        case .spaceGray: [0x474A53, 0x7C9CC4, 0x4F7D69, 0xC9AE78, 0x8B7599, 0xA5625F, 0xADB1B9]
+        case .sunset: [0x934056, 0xCC7A52, 0xE4C17E, 0x5F4778, 0xD79BA2, 0xEBC6A6, 0xB3A0C4]
         }
     }
 
-    /// 強調色(明るい外観、暗い外観)。スタンダードは図の色と分けて、藍にする
+    /// 強調色(明るい外観、暗い外観)。図の色の一番目が文字や暗い地に向かないものは、別に決める
     private var accents: (light: Int, dark: Int) {
         switch self {
         case .standard: (0x4F5FE0, 0x6474F2)
-        case .spaceGray: (branches[1], branches[1])
-        default: (branches[0], branches[0])
+        case .indigo: (0x5F6DBC, 0x7381D0)
+        case .dusk: (0x6B58A0, 0x8B78C0)
+        case .mineral: (0x35807A, 0x3E958C)
+        case .spaceGray: (0x4F6F99, 0x6488B8)
+        case .sunset: (0x9E4660, 0xBC6078)
         }
     }
 
@@ -122,71 +127,5 @@ struct Fill {
         // 白い文字とのコントラストが 3 を切る明るさなら、黒に近い文字にする
         let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
         ink = luminance < 0.3 ? .white : Color(hex: 0x1F2328)
-    }
-}
-
-struct SettingsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var records = UsageRecorder.isEnabled
-    @State private var problem: String?
-
-    /// 切り替えに失敗したら、実際の状態に戻して理由を出す
-    private func setRecords(_ on: Bool) {
-        problem = nil
-        do { try UsageRecorder.setEnabled(on) } catch { problem = error.localizedDescription }
-        records = UsageRecorder.isEnabled
-        if on, UsageRecorder.needsApproval {
-            problem = "システム設定の「一般 > ログイン項目と機能拡張」で diskmng を許可してください"
-        }
-    }
-
-    var body: some View {
-        @Bindable var model = model
-        Form {
-            SwiftUI.Section("テーマ") {
-                HStack(spacing: 12) {
-                    ForEach(Theme.allCases) { theme in
-                        Button { model.theme = theme } label: { swatch(theme) }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(model.theme == theme ? .isSelected : [])
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                Picker("外観", selection: $model.appearance) {
-                    ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
-                }
-            }
-            SwiftUI.Section("スキャン") {
-                Toggle("起動時に自動でスキャンする", isOn: $model.scanOnLaunch)
-                Toggle(isOn: Binding(get: { records }, set: { setRecords($0) })) {
-                    Text("閉じている間も、1時間ごとに使用量を記録する")
-                }
-                if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 540)
-        .fixedSize(horizontal: false, vertical: true)
-        .tint(model.theme.accent)
-    }
-
-    private func swatch(_ theme: Theme) -> some View {
-        let selected = model.theme == theme
-        return VStack(spacing: 6) {
-            HStack(spacing: 3) {
-                ForEach(0..<(theme == .vivid ? 6 : 4), id: \.self) { theme.mark($0) }
-            }
-            .frame(width: 80, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .padding(3)
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(selected ? theme.accent : .clear, lineWidth: 2)
-            }
-            Label(theme.title, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                .font(.caption)
-                .foregroundStyle(selected ? .primary : .secondary)
-        }
-        .contentShape(Rectangle())
     }
 }

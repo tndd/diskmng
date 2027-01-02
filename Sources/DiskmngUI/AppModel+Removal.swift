@@ -52,7 +52,7 @@ extension AppModel {
                 }
             }
         case .apps: library.chosen.map { Chosen(path: $0.path, size: $0.size, level: .caution) }
-        case .growth: []
+        case .growth, .settings: []
         }
     }
 
@@ -70,7 +70,7 @@ extension AppModel {
         case .disk: selection = []
         case .files: fileSelection = []
         case .apps: library.checked = []
-        case .growth: break
+        case .growth, .settings: break
         }
     }
 

@@ -83,7 +83,8 @@ struct RootView: View {
 
     @ViewBuilder private var content: some View {
         // 読み込みの間も、前回の候補があれば概要はすぐに見せる
-        let ready = model.tree != nil || model.section == .apps || model.section == .overview && model.candidates != nil
+        let ready = model.tree != nil || model.section == .apps || model.section == .settings
+            || model.section == .overview && model.candidates != nil
         ZStack {
             if model.tree != nil || ready {
                 ScreenStack(blocked: !ready).opacity(model.isBuilding ? 0 : 1)
@@ -127,6 +128,7 @@ private struct ScreenStack: View {
         case .files: LargeFilesView()
         case .apps: AppsView()
         case .growth: if model.tree != nil { GrowthView() }
+        case .settings: SettingsView()
         }
     }
 }
