@@ -114,7 +114,7 @@ extension ScreenTests {
         #expect(screen.probe.built.filter { $0 == Sample.root }.count == before.filter { $0 == Sample.root }.count + 1)
     }
 
-    /// 1000行の列を3つ開いて ↓ を押す。時間は機械で変わるので、大きく外れた時だけ失敗にする
+    /// 1000行の列を3つ開いて ↓ を押す。CPU 時間は機械で変わるので、大きく外れた時だけ失敗にする
     @Test func arrowKeyStaysLightInLongColumns() async throws {
         let root = DirNode(name: Sample.root)
         func fill(_ folder: DirNode, depth: Int) {

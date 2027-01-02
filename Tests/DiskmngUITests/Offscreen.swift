@@ -144,13 +144,14 @@ import SwiftUI
         try await settle()
     }
 
-    /// キーを押してから描き終わるまでの時間(ミリ秒)
+    /// キーを押してから描き終わるまでに、このスレッドが使った CPU 時間(ミリ秒)。
+    /// 経過時間で測ると、他の処理を待った分まで入り、混んでいる機械で失敗する
     func time(_ key: Key) throws -> Double {
-        let event = try event(key), start = ContinuousClock.now
+        let event = try event(key), start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         window.sendEvent(event)
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
-        return (ContinuousClock.now - start) / .milliseconds(1)
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1_000_000
     }
 
     // MARK: - 画像
