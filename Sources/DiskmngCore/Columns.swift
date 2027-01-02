@@ -35,13 +35,27 @@ public struct PlaceHistory: Sendable {
         if past.count > Self.limit { past.removeFirst() }
     }
 
+    /// なくなったフォルダを除く。「戻る」を押せるのに、何も起きないことがないようにする
+    public mutating func prune(exists: (String) -> Bool) {
+        past = past.compactMap { place in
+            guard exists(place.folder) else { return nil }
+            return Place(folder: place.folder, columns: Array(place.columns.prefix(while: exists)))
+        }
+    }
+
+    /// 戻れる場所があるか。列を見せない図では、列だけが違う場所は数えない
+    public func canGoBack(from current: Place, ignoringColumns: Bool) -> Bool {
+        past.contains { ignoringColumns ? $0.folder != current.folder : $0 != current }
+    }
+
     /// 直前の場所を取り出す。なくなったフォルダは飛ばし、途中の列がなくなっていればそこまでにする。
     /// 今の場所と同じになるものも飛ばす
-    public mutating func back(from current: Place, exists: (String) -> Bool) -> Place? {
+    public mutating func back(from current: Place, ignoringColumns: Bool = false,
+                              exists: (String) -> Bool) -> Place? {
         while var place = past.popLast() {
             guard exists(place.folder) else { continue }
             place.columns = Array(place.columns.prefix(while: exists))
-            if place != current { return place }
+            if ignoringColumns ? place.folder != current.folder : place != current { return place }
         }
         return nil
     }
