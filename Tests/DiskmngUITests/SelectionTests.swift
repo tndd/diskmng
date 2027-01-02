@@ -138,6 +138,6 @@ extension ScreenTests {
             try await Task.sleep(for: .milliseconds(600))
         }
         print("↓ 1回: " + times.map { String(format: "%.0fms", $0) }.joined(separator: " "))
-        #expect(times.sorted()[times.count / 2] < 200)
+        #expect(times.sorted()[times.count / 2] < 150)
     }
 }

@@ -67,7 +67,9 @@ final class AppModel {
     var tree: DirNode?
     var volume: VolumeInfo?
     var lastScan: Date?
-    var report = GrowthReport()
+    var report = GrowthReport() { didSet { contentVersion += 1 } }
+    /// 一覧の行に出すものが変わるたびに増える。行を作り直すかどうかの目印
+    private(set) var contentVersion = 0
     /// 概要の一行。起動した時は前回のものを先に出し、後から割り込んで一覧を押し下げないようにする
     var changeNote: ChangeNote?
     /// 概要に出す候補と、選んでいる場所。削除や再スキャンの後も選択を保つ
@@ -178,6 +180,7 @@ final class AppModel {
         listing = []
         outlined = [:]
         verdicts = [:]
+        contentVersion += 1
     }
 
     /// 新しい木に差し替える。表示中の場所は保つ
@@ -196,6 +199,7 @@ final class AppModel {
         current = node ?? newTree
         items = contents(of: node ?? newTree)
         columns = Array(columns.prefix { newTree.node(at: $0) != nil })
+        history.prune { newTree.node(at: $0) != nil }
         discard(old)
     }
 
@@ -248,18 +252,20 @@ final class AppModel {
         if let place { history.leave(place, for: next) }
     }
 
-    var canGoBack: Bool { !history.past.isEmpty }
+    var canGoBack: Bool { place.map { history.canGoBack(from: $0, ignoringColumns: mode != .list) } ?? false }
 
     /// 直前に見ていた場所へ戻る
     func goBack() {
         guard let place, let tree,
-              let previous = history.back(from: place, exists: { tree.node(at: $0) != nil }),
+              let previous = history.back(from: place, ignoringColumns: mode != .list,
+                                            exists: { tree.node(at: $0) != nil }),
               let node = tree.node(at: previous.folder) else { return }
         current = node
         items = contents(of: node)
         columns = previous.columns
-        // 戻る前にいたフォルダを選んだ状態にする
-        selection = Set([columns.last ?? items.first { $0.id == place.folder }?.id].compactMap { $0 })
+        // 戻る前にいたフォルダを選んだ状態にする。図には列がないので、列の先のフォルダは選ばない
+        let opened = mode == .list ? columns.last : nil
+        selection = Set([opened ?? items.first { $0.id == place.folder }?.id].compactMap { $0 })
     }
 
     /// リストで開くフォルダの並びを変える。矢印キーで隣へ移るだけの時は、履歴に残さない
@@ -287,6 +293,7 @@ final class AppModel {
                 guard self.tree === tree else { return }
                 listed[path] = found
                 listedCount += 1
+                contentVersion += 1
                 if current === node { items = found }
             }
         }
@@ -331,6 +338,11 @@ final class AppModel {
 
     func item(at path: String) -> Item? {
         if let item = items.first(where: { $0.id == path }) { return item }
+        if let folder = Items.summarized(by: path) {
+            return tree?.node(at: folder).flatMap { node in
+                Items.limited(contents(of: node), in: folder, to: FileListView.limit).first { $0.id == path }
+            }
+        }
         if let node = tree?.node(at: path) {
             return Item(id: path, path: path, name: node.name, size: node.size, modified: node.modified,
                         kind: .folder, node: node)
