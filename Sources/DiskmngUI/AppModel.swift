@@ -108,8 +108,8 @@ final class AppModel {
     /// リストで、一番左の列(current)から順に開いたフォルダ
     private(set) var columns: [String] = []
     private var history = PlaceHistory()
-    /// ツリーマップの図で、クリックして中身を展開したフォルダ
-    var unfolded = Set<String>()
+    /// 直前に見ていたフォルダ。図で上へ戻る時に、そこから広がるように動かす
+    @ObservationIgnored private(set) var cameFrom = ""
     /// 読んだフォルダの中身。マウスを動かすたびに読み直さないようにする
     @ObservationIgnored private var listed: [String: [Item]] = [:]
     @ObservationIgnored private var listing = Set<String>()
@@ -175,7 +175,7 @@ final class AppModel {
         selection = []
         columns = []
         history = PlaceHistory()
-        unfolded = []
+        cameFrom = ""
         forgetListings()
     }
 
@@ -244,10 +244,33 @@ final class AppModel {
 
     func open(_ node: DirNode) {
         remember(Place(folder: node.path))
+        cameFrom = current?.path ?? ""
         current = node
         items = contents(of: node)
         columns = []
         selection = []
+    }
+
+    /// 図から中のフォルダへ入る。何階層か先でも、「戻る」では1階層ずつ上がれるように、途中のフォルダも履歴に残す
+    func enter(_ node: DirNode) {
+        if mode != .list, let current {
+            var between: [DirNode] = []
+            var folder = node.parent
+            while let next = folder, next !== current {
+                between.insert(next, at: 0)
+                folder = next.parent
+            }
+            if folder === current, !between.isEmpty {
+                let next = Place(folder: node.path)
+                remember(next)
+                for folder in between { history.leave(Place(folder: folder.path), for: next) }
+                self.current = between.last
+                open(node)
+                cameFrom = current.path
+                return
+            }
+        }
+        open(node)
     }
 
     private var place: Place? { current.map { Place(folder: $0.path, columns: columns) } }
@@ -264,6 +287,7 @@ final class AppModel {
               let previous = history.back(from: place, ignoringColumns: mode != .list,
                                             exists: { tree.node(at: $0) != nil }),
               let node = tree.node(at: previous.folder) else { return }
+        cameFrom = place.folder
         current = node
         items = contents(of: node)
         columns = previous.columns

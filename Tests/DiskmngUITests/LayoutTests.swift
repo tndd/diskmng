@@ -40,20 +40,37 @@ extension ScreenTests {
         #expect(try screen.scroll(name).y < 2)
     }
 
-    @Test func mapSelectsAndEnters() async throws {
+    /// 1回のクリックで、押した枠のフォルダへ入る。ダブルクリックでも、その先のフォルダまでは入らない
+    @Test(arguments: [1, 2]) func mapClickEntersFolder(count: Int) async throws {
         let (model, screen) = try await disk(.treemap)
         defer { screen.close() }
         let area = try screen.frame("treemap")
-        // 右下の隅には、展開できない小さい枠がある。左上の帯は一番大きいフォルダ
-        let corner = CGSize(width: -area.width / 2 + 30, height: -area.height / 2 + 10)
-        try await screen.click("treemap", offset: corner)
-        let chosen = try #require(model.selected)
-        #expect(model.selection == [chosen])
-        try screen.snapshot("map-selected")
-        try await screen.click("treemap", count: 2, offset: corner)
-        #expect(model.current?.path == chosen)
+        try screen.snapshot("map-root")
+        // 左上の帯は、一番大きいフォルダの名前
+        try await screen.click("treemap", count: count,
+                               offset: CGSize(width: -area.width / 2 + 30, height: -area.height / 2 + 10))
+        #expect(model.current?.path == Sample.path("Developer"))
         #expect(model.selection.isEmpty)
         try screen.snapshot("map-entered")
+    }
+
+    /// 深い枠へ一度に入っても、「戻る」は1階層ずつ上がる。枠のどこを押しても効く
+    @Test func backClimbsOneLevelAtATime() async throws {
+        let (model, screen) = try await disk(.treemap)
+        defer { screen.close() }
+        let deep = Sample.path("Developer", "Movies", "Developer")
+        model.activate(deep)
+        try await screen.settle()
+        #expect(model.current?.path == deep)
+        let corners = [CGSize(width: -11, height: 10), CGSize(width: 11, height: -10), CGSize(width: -11, height: -10)]
+        var left = deep
+        for corner in corners {
+            try await screen.click("back", offset: corner)
+            #expect(model.current?.path == (left as NSString).deletingLastPathComponent)
+            #expect(model.selection == [left])
+            left = (left as NSString).deletingLastPathComponent
+        }
+        #expect(model.current?.path == Sample.root && !model.canGoBack)
     }
 
     @Test func clickOnHiddenFolderDoesNothing() {
