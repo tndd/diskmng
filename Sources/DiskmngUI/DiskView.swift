@@ -232,6 +232,7 @@ struct TreemapView: View {
     @State private var hover = Hover()
     @FocusState private var focused: Bool
     @State private var cache = CellCache()
+    @State private var card: CardAnchor?
 
     /// 変わった時に図を動かすもの。ウィンドウの大きさは含めない
     private struct Key: Equatable {
@@ -357,15 +358,16 @@ struct TreemapView: View {
         MapInput(index: { frame.index(at: $0) }) { index, modifiers in
             // クリックは NSView が受け取るので、DiagramKeys には届かない
             focused = true
+            // カードを閉じるためのクリックでは、移動しない
+            if card != nil { return card = nil }
             let item = cells[index].item
             if model.click(item.id, in: folder, modifiers: modifiers), item.node != nil {
                 model.activate(item.id)
             }
-        } menu: { index in
-            guard model.isShowing(folder) else { return nil }
-            let item = cells[index].item
-            guard item.kind != .rest else { return nil }
-            return NSHostingMenu(rootView: ItemMenu(paths: [item.path]).environment(model))
+        } secondary: { index, point in
+            focused = true
+            guard model.isShowing(folder), let index, cells[index].item.kind != .rest else { return card = nil }
+            card = CardAnchor(id: cells[index].item.id, point: point)
         }
     }
 
@@ -397,7 +399,7 @@ struct TreemapView: View {
                     // 文字を組むのは遅いので、枠が変わった時に1回だけ組み、動かす間は使い回す
                     ForEach(cells.filter(\.hasLabel), id: \.item.id) { CellLabel(cell: $0).tag($0.item.id) }
                 }
-                .overlay { Marks(cells: cells, hover: hover, frame: frame) }
+                .overlay { Marks(cells: cells, hover: hover, frame: frame, target: card?.id) }
                 .overlay { input(cells, frame: frame, folder: folder).accessibilityHidden(true) }
             }
             .task(id: key) {
@@ -414,6 +416,9 @@ struct TreemapView: View {
                         model.pick(cell.item.id)
                         if cell.item.node != nil { model.activate(cell.item.id) }
                     }
+                    .accessibilityAction(named: "操作を開く") {
+                        if cell.item.kind != .rest { card = CardAnchor(id: cell.item.id, point: .zero) }
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -423,6 +428,8 @@ struct TreemapView: View {
             }
             .probed("treemap")
             .modifier(DiagramKeys(focused: $focused, items: cells.map { ($0.item.id, $0.depth) }))
+            .itemCard($card, item: cells.first { $0.item.id == card?.id }?.item, folder: folder,
+                      size: geometry.size, focused: $focused)
         }
         .padding([.horizontal, .bottom], 10)
         .accessibilityLabel("ツリーマップの図")
@@ -433,6 +440,8 @@ struct TreemapView: View {
         let cells: [Cell]
         let hover: Hover
         let frame: MapFrame
+        /// カードを開いている枠
+        let target: String?
         @Environment(AppModel.self) private var model
 
         var body: some View {
@@ -441,7 +450,7 @@ struct TreemapView: View {
                 for index in cells.indices {
                     let cell = cells[index]
                     let selected = selection.contains(cell.item.id)
-                    guard selected || hovered == index else { continue }
+                    guard selected || hovered == index || target == cell.item.id else { continue }
                     context.stroke(cellPath(frame.rects[index], depth: cell.depth),
                                    with: .color(.primary.opacity(selected ? 1 : 0.5)), lineWidth: selected ? 3 : 1.5)
                 }
@@ -458,6 +467,7 @@ struct SunburstView: View {
     @FocusState private var focused: Bool
 
     @State private var cache = NameCache()
+    @State private var card: CardAnchor?
 
     private static let depth = 4
 
@@ -529,15 +539,19 @@ struct SunburstView: View {
         }, click: { index, modifiers in
             // クリックは NSView が受け取るので、DiagramKeys には届かない
             focused = true
+            // カードを閉じるためのクリックでは、移動しない
+            if card != nil { return card = nil }
             guard model.isShowing(folder) else { return }
             guard index < arcs.count else { return model.goUp() }
             let item = arcs[index].item
             if model.click(item.id, in: folder, modifiers: modifiers), item.node != nil {
                 model.activate(item.id)
             }
-        }, menu: { index in
-            guard model.isShowing(folder), index < arcs.count, arcs[index].item.kind != .rest else { return nil }
-            return NSHostingMenu(rootView: ItemMenu(paths: [arcs[index].item.path]).environment(model))
+        }, secondary: { index, point in
+            focused = true
+            guard model.isShowing(folder), let index, index < arcs.count, arcs[index].item.kind != .rest
+            else { return card = nil }
+            card = CardAnchor(id: arcs[index].item.id, point: point)
         })
     }
 
@@ -573,7 +587,7 @@ struct SunburstView: View {
             context.fill(path, with: .color(model.fill(for: arc.item, depth: arc.depth).color))
             let selected = model.selection.contains(arc.item.id)
             context.stroke(path, with: .color(selected ? .primary : Color(nsColor: .windowBackgroundColor)),
-                           lineWidth: selected ? 3 : hovered == arc.item.id ? 2.5 : 1)
+                           lineWidth: selected ? 3 : hovered == arc.item.id || card?.id == arc.item.id ? 2.5 : 1)
         }
         // 名前は、動き終わってから、入る大きさの扇形にだけ出す
         for (arc, name) in zip(arcs, settled ? names(arcs, radius: radius) : []) {
@@ -627,9 +641,14 @@ struct SunburstView: View {
                         model.pick(arc.item.id)
                         if arc.item.node != nil { model.activate(arc.item.id) }
                     }
+                    .accessibilityAction(named: "操作を開く") {
+                        if arc.item.kind != .rest { card = CardAnchor(id: arc.item.id, point: .zero) }
+                    }
                 }
             }
             .modifier(DiagramKeys(focused: $focused, items: arcs.map { ($0.item.id, $0.depth) }))
+            .itemCard($card, item: arcs.first { $0.item.id == card?.id }?.item, folder: folder ?? "",
+                      size: geometry.size, focused: $focused)
         }
         .probed("sunburst")
         .accessibilityLabel("サンバースト図")

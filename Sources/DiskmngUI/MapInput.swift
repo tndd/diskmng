@@ -11,12 +11,13 @@ struct MapFrame {
     }
 }
 
-/// クリック回数とメニューを開いた位置は、ポインタの移動履歴から推測せずイベントから取る。
+/// クリック回数と右クリックした位置は、ポインタの移動履歴から推測せずイベントから取る。
 struct MapInput: NSViewRepresentable {
     /// その点にある項目の番号
     let index: (CGPoint) -> Int?
     let click: (Int, NSEvent.ModifierFlags) -> Void
-    let menu: (Int) -> NSMenu?
+    /// 右クリックと control クリック。項目のない所では nil
+    let secondary: (Int?, CGPoint) -> Void
 
     func makeNSView(context: Context) -> Surface { Surface() }
 
@@ -32,7 +33,7 @@ struct MapInput: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             press = nil
             if event.modifierFlags.contains(.control) {
-                super.mouseDown(with: event)
+                rightMouseDown(with: event)
                 return
             }
             let point = convert(event.locationInWindow, from: nil)
@@ -48,10 +49,9 @@ struct MapInput: NSViewRepresentable {
             press.input.click(press.index, press.flags)
         }
 
-        override func menu(for event: NSEvent) -> NSMenu? {
+        override func rightMouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
-            guard let input, let index = input.index(point) else { return nil }
-            return input.menu(index)
+            input?.secondary(input?.index(point), point)
         }
     }
 }

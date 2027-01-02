@@ -97,15 +97,24 @@ extension ScreenTests {
         #expect(moving.index(at: CGPoint(x: -1, y: 5)) == nil)
     }
 
-    @Test func mapMenuUsesClickLocationWithoutHover() async throws {
-        let (model, screen) = try await disk(.treemap)
+    /// 右クリックではカードが出るだけで選ばない。選ぶのはカードの中
+    @Test(arguments: [ViewMode.treemap, .sunburst]) func rightClickOpensCard(mode: ViewMode) async throws {
+        let (model, screen) = try await disk(mode)
         defer { screen.close() }
-        let menu = try screen.contextMenu("treemap", at: CGPoint(x: 30, y: 10))
-        let index = try #require(menu.items.firstIndex { $0.title == "中へ移動" })
-        model.pick(Sample.path("Movies"))
-        menu.performActionForItem(at: index)
-        try await screen.settle()
-        #expect(model.current?.path == Sample.path("Developer"))
+        let name = mode == .treemap ? "treemap" : "sunburst", area = try screen.frame(name)
+        let radius = (min(area.width, area.height) / 2 - 8) * 0.37
+        let point = mode == .treemap ? CGPoint(x: 30, y: 10)
+            : CGPoint(x: area.width / 2 + radius * 0.5, y: area.height / 2 - radius * 0.86)
+        try await screen.rightClick(name, at: point)
+        #expect(model.selection.isEmpty && model.current?.path == Sample.root)
+        try screen.snapshot("card-" + mode.rawValue)
+        try await screen.click("card-select")
+        #expect(model.selection == [Sample.path("Developer")])
+        #expect(model.current?.path == Sample.root, "カードの下の図は動かない")
+        // 閉じるためのクリックでは、中へ入らない
+        try await screen.rightClick(name, at: point)
+        try await screen.click(name, offset: CGSize(width: point.x - area.width / 2, height: point.y - area.height / 2))
+        #expect(model.current?.path == Sample.root)
     }
 
     @Test func mapCommandClickThenReturn() async throws {
