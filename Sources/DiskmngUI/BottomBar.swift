@@ -139,7 +139,7 @@ struct InspectorActions: View {
                         Button("解除") { model.clearChoice() }.controlSize(.small)
                     }
                 }
-                if !chosen.isEmpty { RemoveButtons(chosen: chosen, wide: true) }
+                if !chosen.isEmpty { RemoveButtons(chosen: chosen, wide: true).probed("remove") }
                 if model.lastRemoval?.trashed.isEmpty == false {
                     Button { Task { await model.undoRemoval() } } label: {
                         Label("直前の削除を元に戻す", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)

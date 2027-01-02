@@ -22,8 +22,10 @@ extension ScreenTests {
         try await screen.click("row:" + first, count: 2)
         #expect(model.current?.path == first)
         #expect(model.selection.isEmpty && model.chosen.isEmpty)
+        #expect(screen.probe.frames["remove"] == nil, "消すボタンを残さない")
         // 2列目でも同じ
         try await screen.click("row:" + inner)
+        #expect(screen.probe.frames["remove"] != nil)
         try await screen.click("row:" + Sample.path("Developer", "Movies", "Developer"), count: 2)
         #expect(model.current?.path == Sample.path("Developer", "Movies", "Developer"))
         #expect(model.selection.isEmpty)
