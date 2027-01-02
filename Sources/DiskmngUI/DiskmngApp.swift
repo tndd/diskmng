@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-@main
-enum Main {
-    static func main() {
+/// 実行ファイルから呼ぶ入口。画面はテストで描けるように、ライブラリに置く
+public enum Launcher {
+    @MainActor public static func main() {
         // 1時間ごとの記録では、画面を作らずに使用量だけを書いて終わる
         if CommandLine.arguments.contains(UsageRecorder.argument) {
             UsageRecorder.record()
