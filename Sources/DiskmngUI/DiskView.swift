@@ -196,7 +196,8 @@ extension AppModel {
 /// 図を矢印キーでたどる。↑↓ は前後、← は親、→ は子、return はフォルダに入る
 struct DiagramKeys: ViewModifier {
     @Environment(AppModel.self) private var model
-    @FocusState private var focused: Bool
+    /// 図が持つ。図の中の NSView がクリックを受け取る時は、図の側から true にする
+    let focused: FocusState<Bool>.Binding
     let items: [(id: String, depth: Int)]
 
     private func move(_ direction: DiagramNavigation.Move) -> KeyPress.Result {
@@ -209,10 +210,10 @@ struct DiagramKeys: ViewModifier {
     func body(content: Content) -> some View {
         content
             .focusable()
-            .focused($focused)
+            .focused(focused)
             .focusEffectDisabled()
-            .onAppear { focused = true }
-            .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .onAppear { focused.wrappedValue = true }
+            .simultaneousGesture(TapGesture().onEnded { focused.wrappedValue = true })
             .onKeyPress(.upArrow) { move(.previous) }
             .onKeyPress(.downArrow) { move(.next) }
             .onKeyPress(.leftArrow) { move(.parent) }
@@ -229,6 +230,7 @@ struct TreemapView: View {
     @Environment(AppModel.self) private var model
     /// 本体の body では読まない。読むと、マウスを動かすたびに図の全部を描き直す
     @State private var hover = Hover()
+    @FocusState private var focused: Bool
     @State private var cache = CellCache()
 
     /// 変わった時に図を動かすもの。ウィンドウの大きさは含めない
@@ -353,6 +355,8 @@ struct TreemapView: View {
 
     private func input(_ cells: [Cell], frame: MapFrame, folder: String) -> MapInput {
         MapInput(frame: frame) { index, modifiers in
+            // クリックは NSView が受け取るので、DiagramKeys には届かない
+            focused = true
             let item = cells[index].item
             if model.click(item.id, in: folder, modifiers: modifiers), item.node != nil {
                 model.activate(item.id)
@@ -418,7 +422,7 @@ struct TreemapView: View {
                 else { hover.point = nil }
             }
             .probed("treemap")
-            .modifier(DiagramKeys(items: cells.map { ($0.item.id, $0.depth) }))
+            .modifier(DiagramKeys(focused: $focused, items: cells.map { ($0.item.id, $0.depth) }))
         }
         .padding([.horizontal, .bottom], 10)
         .accessibilityLabel("ツリーマップの図")
@@ -451,6 +455,7 @@ struct TreemapView: View {
 struct SunburstView: View {
     @Environment(AppModel.self) private var model
     @State private var hovered: String?
+    @FocusState private var focused: Bool
 
     private static let depth = 4
 
@@ -586,7 +591,7 @@ struct SunburstView: View {
                     }
                 }
             }
-            .modifier(DiagramKeys(items: arcs.map { ($0.item.id, $0.depth) }))
+            .modifier(DiagramKeys(focused: $focused, items: arcs.map { ($0.item.id, $0.depth) }))
         }
         .probed("sunburst")
         .accessibilityLabel("サンバースト図")
